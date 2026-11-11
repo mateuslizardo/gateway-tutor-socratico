@@ -1,15 +1,16 @@
 [project]
 name = "gateway"
 version = "0.1.0"
-description = "Add your description here"
+description = "Gateway de um assistente tutor socrático sobre o servidor de LLMs do laboratório (T2 Redes, UFES)"
 readme = "README.md"
 authors = [
-    { name = "Mateus Lizardo", email = "mateuslizardo@outlook.com" }
+    { name = "Leonardo Cheregati de Oliveira Roxo" },
+    { name = "Matteo Chisté Carvalho Trento" },
+    { name = "Mateus Lizardo", email = "mateuslizardo@outlook.com" },
 ]
 requires-python = ">=3.12"
 dependencies = [
     "pydantic-settings>=2.16.2",
-    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]
@@ -18,3 +19,8 @@ gateway = "gateway:main"
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

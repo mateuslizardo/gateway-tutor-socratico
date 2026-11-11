@@ -13,3 +13,6 @@ wheels/
 .env
 .env.*
 !.env.example
+
+# Relevant only for development, not part of the project
+references/
