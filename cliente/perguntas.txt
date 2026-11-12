@@ -1,0 +1,8 @@
+O que faz a função strtok em C e quais cuidados devo ter ao usá-la?
+Por que meu laço for não termina quando a condição usa <= em vez de <?
+Explique a diferença entre passagem por valor e por referência com um exemplo em palavras.
+O que significa o erro "segmentation fault" e como começo a investigar?
+Qual a diferença entre TCP e UDP e quando usar cada um?
+Como funciona o controle de congestionamento do TCP em linhas gerais?
+O que é uma máscara de sub-rede e como calculo o número de hosts?
+Explique o que um socket faz e os passos de um servidor TCP simples, sem código.

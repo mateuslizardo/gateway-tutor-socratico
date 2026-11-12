@@ -1,6 +1,6 @@
 [project]
 name = "gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "Gateway de um assistente tutor socrático sobre o servidor de LLMs do laboratório (T2 Redes, UFES)"
 readme = "README.md"
 authors = [
@@ -10,17 +10,24 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic-settings>=2.16.2",
+    "litellm[proxy]==1.109.1",
 ]
-
-[project.scripts]
-gateway = "gateway:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+module-root = "gateway"
+module-name = "tutor"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,148 @@
+# Tutor socrático: mesma pilha do servidor do laboratório (lprm-ufes/llm-server), sem os motores.
+#
+#   navegador ──── https://<HOST>:${WEB_PORT} ─> nginx ─> webui (Open WebUI + ajuste do tutor) ─┐
+#   cliente API ── https://<HOST>:${API_PORT}/v1 ─> nginx ──────────────────────────────────────┼─> gateway (LiteLLM + guardrail do tutor)
+#   na máquina ─── http://127.0.0.1:4100/v1 ─────────────────────────────────────────────────────┘        │
+#                                                                                                 LLM_BASE_URL (LiteLLM do laboratório -> llama.cpp)
+#
+# Na Spark, as portas 80/443/8443/4000 são do servidor do laboratório; por isso as nossas são outras
+# (.env: WEB_PORT, API_PORT) e o LiteLLM do tutor fica em 127.0.0.1:4100.
+name: tutor
+
+services:
+  # ---------- Banco do LiteLLM do tutor (chaves, cotas, registro de uso) ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: tutor-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [tutor]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm"]
+      interval: 10s
+      retries: 5
+
+  # ---------- Gateway: LiteLLM + guardrail do tutor ----------
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+      args:
+        LITELLM_TAG: ${LITELLM_TAG}
+    container_name: tutor-gateway
+    restart: unless-stopped
+    command: ["--config", "/app/${GATEWAY_CONFIG:-config.yaml}", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@postgres:5432/litellm
+      STORE_MODEL_IN_DB: "False"
+      LLM_BASE_URL: ${LLM_BASE_URL}         # servidor do laboratório
+      LLM_API_KEY: ${LLM_API_KEY}           # chave do administrador, sem limite por minuto
+      # Só usado se o arquivo existir (LLM_BASE_URL https com certificado autoassinado do laboratório).
+      SSL_CERT_FILE: /certs/fullchain-laboratorio.pem
+      TUTOR_METRICS_CSV: /dados/metricas.csv
+      TUTOR_AUDIT_LOG: /dados/auditoria.jsonl
+    ports:
+      - "127.0.0.1:4100:4000"   # só local: criação de chaves e testes
+    volumes:
+      - tutor-dados:/dados
+      - ./nginx/certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [tutor]
+
+  # ---------- Interface: Open WebUI + ajuste do tutor ----------
+  webui:
+    build:
+      context: .
+      dockerfile: webui/Dockerfile
+      args:
+        OPENWEBUI_TAG: ${OPENWEBUI_TAG}
+    container_name: tutor-webui
+    restart: unless-stopped
+    environment:
+      OPENAI_API_BASE_URL: http://gateway:4000/v1
+      OPENAI_API_KEY: ${WEBUI_GATEWAY_KEY}    # chave virtual criada no LiteLLM do tutor (scripts/chave-webui.sh)
+      ENABLE_OLLAMA_API: "false"
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
+      WEBUI_URL: https://${SERVER_NAME}:${WEB_PORT}
+      WEBUI_NAME: Tutor
+      DEFAULT_USER_ROLE: pending              # novos cadastros aguardam aprovação do admin
+      DEFAULT_MODELS: tutor-programacao
+      # O prompt de sistema mora no gateway: ninguém escreve system pela interface.
+      USER_PERMISSIONS_CHAT_SYSTEM_PROMPT: "false"
+      USER_PERMISSIONS_CHAT_CONTROLS: "false"
+      ENABLE_DIRECT_CONNECTIONS: "false"
+      # Arquivos: texto completo na mensagem do usuário (não em system); OCR das imagens dos PDFs.
+      RAG_SYSTEM_CONTEXT: "false"
+      RAG_FULL_TEXT_CHAR_THRESHOLD: "60000"
+      PDF_EXTRACT_IMAGES: "true"
+      RAG_FILE_MAX_SIZE: "10"                 # MB
+      # Sem execução de código nem funcionalidades que mandam prompts próprios ao modelo.
+      ENABLE_CODE_EXECUTION: "false"
+      ENABLE_CODE_INTERPRETER: "false"
+      ENABLE_WEB_SEARCH: "false"
+      ENABLE_IMAGE_GENERATION: "false"
+      ENABLE_PLUGINS: "false"
+      ENABLE_COMMUNITY_SHARING: "false"
+      ENABLE_TITLE_GENERATION: "false"
+      ENABLE_TAGS_GENERATION: "false"
+      ENABLE_FOLLOW_UP_GENERATION: "false"
+      ENABLE_AUTOCOMPLETE_GENERATION: "false"
+      ENABLE_RETRIEVAL_QUERY_GENERATION: "false"
+      ENABLE_SEARCH_QUERY_GENERATION: "false"
+    volumes:
+      - webui-data:/app/backend/data
+    depends_on: [gateway]
+    networks: [tutor]
+
+  # ---------- Único ponto exposto à rede ----------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: tutor-nginx
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT}:443"       # interface (webui)
+      - "${API_PORT}:8443"      # API do tutor (gateway)
+    environment:
+      SERVER_NAME: ${SERVER_NAME}
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on: [webui, gateway]
+    networks: [tutor]
+
+  # ---------- Cache semântico (opcional: docker compose --profile cache up -d) ----------
+  redis:
+    profiles: ["cache"]
+    image: redis/redis-stack-server:latest
+    container_name: tutor-redis
+    restart: unless-stopped
+    networks: [tutor]
+
+  ollama:
+    profiles: ["cache"]
+    image: ollama/ollama:latest
+    container_name: tutor-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [tutor]
+    # Baixa o modelo de embeddings na primeira subida e depois serve normalmente.
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 5 && ollama pull nomic-embed-text && wait"]
+
+networks:
+  tutor:
+
+volumes:
+  pg-data:
+  webui-data:
+  tutor-dados:
+  ollama-data:

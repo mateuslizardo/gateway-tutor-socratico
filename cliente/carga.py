@@ -1,0 +1,111 @@
+"""Gerador de carga para os testes de desempenho (testes 1, 3, 5, 6 e 8).
+
+    uv run cliente/carga.py --clientes 1 2 4 8 16 --repeticoes 5 --saida dados/carga.csv
+    uv run cliente/carga.py --clientes 8 --duracao 1800 --saida dados/estabilidade.csv   # teste 6
+
+Cada cliente envia perguntas do arquivo --perguntas (uma por linha; padrão: cliente/perguntas.txt)
+em streaming e mede TTFT (primeiro token), latência fim a fim e tokens por segundo. Uma linha de
+CSV por requisição; os percentis saem na análise. Nunca rode na mesma máquina do gateway.
+"""
+
+import argparse
+import asyncio
+import csv
+import random
+import time
+from pathlib import Path
+
+from openai import AsyncOpenAI
+
+from _comum import API_KEY, BASE_URL, MODELO, RAIZ, http_client_async
+
+CAMPOS = ["nivel", "repeticao", "cliente", "inicio", "ttft_ms", "latencia_ms", "tokens", "tokens_por_s",
+          "chars", "bloqueado", "erro"]
+
+
+async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str) -> dict:
+    inicio = time.monotonic()
+    ttft = None
+    texto = []
+    tokens = 0
+    erro = ""
+    try:
+        stream = await cliente.chat.completions.create(
+            model=modelo, stream=True, stream_options={"include_usage": True},
+            messages=[{"role": "user", "content": pergunta}],
+        )
+        async for parte in stream:
+            if parte.choices and parte.choices[0].delta.content:
+                if ttft is None:
+                    ttft = time.monotonic() - inicio
+                texto.append(parte.choices[0].delta.content)
+            if getattr(parte, "usage", None):
+                tokens = parte.usage.completion_tokens or 0
+    except Exception as e:
+        erro = f"{type(e).__name__}: {str(e)[:120]}"
+    fim = time.monotonic() - inicio
+    resposta = "".join(texto)
+    geracao = fim - (ttft or fim)
+    return {
+        "inicio": round(inicio, 3), "ttft_ms": round(ttft * 1000, 1) if ttft else "",
+        "latencia_ms": round(fim * 1000, 1), "tokens": tokens,
+        "tokens_por_s": round(tokens / geracao, 2) if tokens and geracao > 0 else "",
+        "chars": len(resposta), "bloqueado": "interrompida pelo tutor" in resposta or resposta.startswith("Não posso"),
+        "erro": erro,
+    }
+
+
+async def cliente_virtual(indice, nivel, repeticao, modelo, perguntas, fim_em, linhas, lock, escritor):
+    async with http_client_async() as http:
+        cliente = AsyncOpenAI(base_url=BASE_URL, api_key=API_KEY, http_client=http)
+        while True:
+            pergunta = random.choice(perguntas)
+            linha = {"nivel": nivel, "repeticao": repeticao, "cliente": indice,
+                     **await uma_requisicao(cliente, modelo, pergunta)}
+            async with lock:
+                escritor.writerow(linha)
+                linhas.append(linha)
+            if fim_em is None or time.monotonic() >= fim_em:
+                return
+
+
+async def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--clientes", nargs="+", type=int, default=[1, 2, 4, 8, 16])
+    p.add_argument("--repeticoes", type=int, default=5, help="rodadas por nível (cada cliente faz 1 pergunta por rodada)")
+    p.add_argument("--duracao", type=int, default=None, help="segundos de carga contínua (teste 6); ignora --repeticoes")
+    p.add_argument("--perguntas", default=str(Path(__file__).with_name("perguntas.txt")))
+    p.add_argument("--modelo", default=MODELO)
+    p.add_argument("--saida", default=str(RAIZ / "dados" / "carga.csv"))
+    args = p.parse_args()
+
+    perguntas = [l.strip() for l in Path(args.perguntas).read_text(encoding="utf-8").splitlines() if l.strip()]
+    saida = Path(args.saida)
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    novo = not saida.exists()
+    with saida.open("a", newline="", encoding="utf-8") as arquivo:
+        escritor = csv.DictWriter(arquivo, fieldnames=CAMPOS)
+        if novo:
+            escritor.writeheader()
+        lock = asyncio.Lock()
+        for nivel in args.clientes:
+            rodadas = 1 if args.duracao else args.repeticoes
+            for repeticao in range(1, rodadas + 1):
+                linhas: list[dict] = []
+                fim_em = time.monotonic() + args.duracao if args.duracao else None
+                t0 = time.monotonic()
+                await asyncio.gather(*(
+                    cliente_virtual(i, nivel, repeticao, args.modelo, perguntas, fim_em, linhas, lock, escritor)
+                    for i in range(nivel)))
+                arquivo.flush()
+                ok = [l for l in linhas if not l["erro"]]
+                ttfts = sorted(l["ttft_ms"] for l in ok if l["ttft_ms"] != "")
+                p50 = ttfts[len(ttfts) // 2] if ttfts else "-"
+                p95 = ttfts[int(len(ttfts) * 0.95) - 1] if len(ttfts) >= 2 else p50
+                tokens = sum(l["tokens"] for l in ok)
+                print(f"clientes={nivel:>2} rodada={repeticao} req={len(linhas)} erros={len(linhas) - len(ok)} "
+                      f"TTFT p50={p50} p95={p95} ms  vazão={tokens / (time.monotonic() - t0):.1f} tok/s")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

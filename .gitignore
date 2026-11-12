@@ -1,18 +1,19 @@
-# Python-generated files
+# Python
 __pycache__/
 *.py[oc]
 build/
 dist/
-wheels/
 *.egg-info
-
-# Virtual environments
 .venv
 
-# Local environment variables and secrets
+# Segredos e dados locais
 .env
 .env.*
 !.env.example
+nginx/certs/*
+!nginx/certs/.gitkeep
+dados/*
+!dados/.gitkeep
 
-# Relevant only for development, not part of the project
+# Só para desenvolvimento, não faz parte do projeto
 references/

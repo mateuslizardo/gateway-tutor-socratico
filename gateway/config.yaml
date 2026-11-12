@@ -1,0 +1,48 @@
+# Configuração do LiteLLM do tutor. Mesma forma do config.yaml do servidor do laboratório
+# (lprm-ufes/llm-server), mais o guardrail e o callback do tutor.
+#
+# model_name é o que os clientes usam no campo "model": um por domínio do tutor. Os dois apontam
+# para o mesmo modelo do servidor (modelo-secundario, Qwen3.6 Uncensored no llama.cpp).
+model_list:
+  - model_name: tutor-programacao
+    litellm_params:
+      model: openai/modelo-secundario       # mesmo provedor que o servidor usa para o llama.cpp
+      api_base: os.environ/LLM_BASE_URL      # LiteLLM do laboratório (http://litellm:4000/v1) ou llama.cpp direto
+      api_key: os.environ/LLM_API_KEY        # chave sem limite por minuto, fornecida pelo administrador
+      timeout: 600
+  - model_name: tutor-redes
+    litellm_params:
+      model: openai/modelo-secundario
+      api_base: os.environ/LLM_BASE_URL
+      api_key: os.environ/LLM_API_KEY
+      timeout: 600
+
+# Guardrail do tutor (gateway/tutor/guardrail.py), ligado em toda requisição:
+#  pre_call:  descarta mensagens system do cliente, injeta o prompt do domínio, limita temperature e
+#             max_tokens, desliga o raciocínio, aplica o filtro de entrada e a fila.
+#  post_call: filtro de saída (com e sem streaming) e descarte de reasoning_content.
+guardrails:
+  - guardrail_name: tutor
+    litellm_params:
+      guardrail: tutor.guardrail.TutorGuardrail
+      mode: [pre_call, post_call]
+      default_on: true
+      dominios:
+        tutor-programacao: {nome: programacao, temperature: 0.2, max_tokens: 1024}
+        tutor-redes: {nome: redes, temperature: 0.3, max_tokens: 1024}
+      max_linhas_codigo: 3
+      filtro_entrada: true
+      filtro_saida: true
+      desligar_raciocinio: true
+      fila_vagas: 4                 # = GGUF_PARALLEL do servidor (vagas do llama.cpp)
+      fila_politica: fifo           # fifo | priority (prioridade para respostas curtas)
+      log_auditoria: os.environ/TUTOR_AUDIT_LOG
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 600
+  callbacks: tutor.metricas.metricas_csv   # TTFT, latência e tokens por requisição em CSV
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # DATABASE_URL vem do ambiente (chaves virtuais, como no servidor do laboratório).

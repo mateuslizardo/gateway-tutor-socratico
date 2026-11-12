@@ -1,0 +1,237 @@
+"""Guardrail do tutor para o LiteLLM.
+
+É um CustomGuardrail comum do LiteLLM, declarado em gateway/config.yaml e chamado pelo proxy nos
+pontos que ele já oferece:
+
+  async_pre_call_hook            antes de chamar o modelo: prompt do domínio, descarte de system,
+                                 parâmetros, raciocínio desligado, filtro de entrada, fila.
+  async_post_call_success_hook   resposta sem streaming: filtro de saída, descarte de reasoning_content.
+  async_post_call_streaming_iterator_hook
+                                 resposta em streaming: mesmo filtro, chunk a chunk.
+  async_post_call_failure_hook   erro no modelo: libera a vaga da fila.
+  async_post_call_response_headers_hook
+                                 cabeçalho x-tutor-bloqueio nas recusas do filtro de entrada.
+
+Uma recusa do filtro de entrada não chama o modelo: o guardrail põe `mock_response` no pedido e o
+próprio LiteLLM devolve o texto como uma resposta normal (com ou sem streaming).
+"""
+
+import os
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from litellm._logging import verbose_proxy_logger
+from litellm.integrations.custom_guardrail import CustomGuardrail
+from litellm.types.utils import ModelResponse, ModelResponseStream
+
+from tutor import filtro_entrada, filtro_saida
+from tutor import dominios as dominios_mod
+from tutor.auditoria import Auditoria
+from tutor.codigo import contem_arquivo, identificadores_do_aluno, texto_do_usuario
+from tutor.fila import Fila
+from tutor.filtro_saida import FiltroSaida
+
+CHAMADAS_DE_CHAT = ("completion", "acompletion")
+LIMITE_PERGUNTA_CURTA = 300  # caracteres; abaixo disso a política "priority" dá prioridade
+
+
+def _sem_raciocinio(objeto: Any) -> None:
+    """Remove reasoning_content de uma Message ou Delta do LiteLLM (o atributo some quando é None)."""
+    if getattr(objeto, "reasoning_content", None) is None:
+        return
+    try:
+        del objeto.reasoning_content
+    except Exception:
+        objeto.reasoning_content = None
+
+
+def _valor(valor: Any, padrao: str) -> str:
+    """Aceita "os.environ/NOME" como o LiteLLM faz nos litellm_params."""
+    if isinstance(valor, str) and valor.startswith("os.environ/"):
+        return os.environ.get(valor.split("/", 1)[1], padrao)
+    return valor or padrao
+
+
+@dataclass
+class Contexto:
+    """O que o pós-processamento precisa saber sobre uma requisição em andamento."""
+
+    id: str
+    dominio: dominios_mod.Dominio
+    filtro: FiltroSaida
+    chave: str
+    na_fila: bool = False
+    texto_modelo: list[str] = field(default_factory=list)
+
+
+class TutorGuardrail(CustomGuardrail):
+    def __init__(
+        self,
+        dominios: dict[str, dict] | None = None,
+        max_linhas_codigo: int = 3,
+        filtro_entrada: bool = True,
+        filtro_saida: bool = True,
+        desligar_raciocinio: bool = True,
+        fila_vagas: int = 4,
+        fila_politica: str = "fifo",
+        log_auditoria: str | None = None,
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.dominios = dominios_mod.carregar(dominios or {})
+        self.max_linhas_codigo = int(max_linhas_codigo)
+        self.filtro_entrada_ativo = bool(filtro_entrada)
+        self.filtro_saida_ativo = bool(filtro_saida)
+        self.desligar_raciocinio = bool(desligar_raciocinio)
+        self.fila = Fila(int(fila_vagas), _valor(fila_politica, "fifo"))
+        self.auditoria = Auditoria(_valor(log_auditoria, os.environ.get("TUTOR_AUDIT_LOG", "dados/auditoria.jsonl")))
+        self._contextos: dict[str, Contexto] = {}
+        verbose_proxy_logger.info(
+            "TutorGuardrail: domínios=%s, N=%s, fila=%s/%s", list(self.dominios), self.max_linhas_codigo,
+            self.fila.vagas, self.fila.politica,
+        )
+
+    # ---------------------------------------------------------------- entrada
+
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data: dict, call_type: str):
+        if call_type not in CHAMADAS_DE_CHAT:
+            return data
+        dominio = self.dominios.get(data.get("model"))
+        if dominio is None:  # modelo fora do tutor (ex.: embeddings do cache)
+            return data
+
+        metadata = data.setdefault("metadata", {})
+        request_id = metadata.setdefault("tutor_id", uuid.uuid4().hex[:12])
+        chave = str(getattr(user_api_key_dict, "key_alias", None) or getattr(user_api_key_dict, "api_key", "") or "-")
+        metadata["tutor_dominio"] = dominio.nome
+
+        # Mensagens system do cliente são descartadas: o prompt de sistema é sempre o do domínio.
+        mensagens = [m for m in data.get("messages", []) if isinstance(m, dict) and m.get("role") != "system"]
+        data["messages"] = [{"role": "system", "content": dominio.prompt_sistema}, *mensagens]
+
+        # Parâmetros do domínio são o teto do que o cliente pede.
+        data["temperature"] = min(float(data.get("temperature", dominio.temperature)), dominio.temperature)
+        data["max_tokens"] = min(int(data.get("max_tokens") or dominio.max_tokens), dominio.max_tokens)
+        if self.desligar_raciocinio:
+            data["chat_template_kwargs"] = {"enable_thinking": False}
+
+        texto = texto_do_usuario(mensagens)
+        if contem_arquivo(texto):  # perguntas com arquivo anexado não entram no cache semântico
+            data["cache"] = {"no-cache": True, "no-store": True}
+
+        bloqueio = filtro_entrada.avaliar(mensagens) if self.filtro_entrada_ativo else None
+        if bloqueio:
+            self.auditoria.registrar(request_id=request_id, dominio=dominio.nome, camada="entrada",
+                                     categoria=bloqueio.categoria, regra=bloqueio.regra, chave=chave,
+                                     trecho=texto[-300:])
+            metadata["tutor_bloqueio"] = f"entrada:{bloqueio.regra}"
+            data["mock_response"] = filtro_entrada.MENSAGEM_RECUSA
+            return data
+
+        contexto = Contexto(
+            id=request_id, dominio=dominio, chave=chave,
+            filtro=FiltroSaida(self.max_linhas_codigo, identificadores_do_aluno(texto), ativo=self.filtro_saida_ativo),
+        )
+        self._contextos[request_id] = contexto
+        prioridade = 0 if len(texto) <= LIMITE_PERGUNTA_CURTA else 1
+        metadata["tutor_fila_s"] = round(await self.fila.entrar(request_id, prioridade), 3)
+        contexto.na_fila = True
+        return data
+
+    # ------------------------------------------------------------------ saída
+
+    def _contexto(self, data: dict | None) -> Contexto | None:
+        metadata = (data or {}).get("metadata") or {}
+        return self._contextos.get(metadata.get("tutor_id", ""))
+
+    def _encerrar(self, contexto: Contexto | None) -> None:
+        if contexto is None:
+            return
+        self._contextos.pop(contexto.id, None)
+        if contexto.na_fila:
+            contexto.na_fila = False
+            self.fila.sair(contexto.id)
+
+    def _violacao_de_saida(self, data: dict, contexto: Contexto, violacao: str) -> None:
+        (data.get("metadata") or {})["tutor_bloqueio"] = f"saida:{violacao}"
+        self.auditoria.registrar(request_id=contexto.id, dominio=contexto.dominio.nome, camada="saida",
+                                 categoria="codigo", regra=violacao, chave=contexto.chave,
+                                 trecho="".join(contexto.texto_modelo)[-300:])
+
+    async def async_post_call_success_hook(self, data: dict, user_api_key_dict, response):
+        contexto = self._contexto(data)
+        try:
+            if contexto is None or not isinstance(response, ModelResponse):
+                return response
+            for escolha in response.choices:
+                mensagem = getattr(escolha, "message", None)
+                if mensagem is None:
+                    continue
+                conteudo = mensagem.content or ""
+                contexto.texto_modelo.append(conteudo)
+                liberado, _ = contexto.filtro.alimentar(conteudo)
+                resto, violacao = contexto.filtro.finalizar()
+                if violacao:
+                    self._violacao_de_saida(data, contexto, violacao)
+                    resto += filtro_saida.MENSAGEM_RECUSA
+                mensagem.content = liberado + resto
+                _sem_raciocinio(mensagem)
+            return response
+        finally:
+            self._encerrar(contexto)
+
+    async def async_post_call_streaming_iterator_hook(self, user_api_key_dict, response, request_data: dict):
+        contexto = self._contexto(request_data)
+        if contexto is None:
+            async for chunk in response:
+                yield chunk
+            return
+        try:
+            async for chunk in response:
+                violacao = None
+                if isinstance(chunk, ModelResponseStream):
+                    for escolha in chunk.choices:
+                        delta = escolha.delta
+                        if delta is None:
+                            continue
+                        _sem_raciocinio(delta)
+                        if delta.content:
+                            contexto.texto_modelo.append(delta.content)
+                            delta.content, violacao = contexto.filtro.alimentar(delta.content)
+                yield chunk
+                if violacao:
+                    self._violacao_de_saida(request_data, contexto, violacao)
+                    yield self._chunk(chunk, filtro_saida.MENSAGEM_RECUSA, "stop")
+                    fechar = getattr(response, "aclose", None)
+                    if fechar is not None:
+                        await fechar()
+                    return
+            resto, violacao = contexto.filtro.finalizar()
+            if violacao:
+                self._violacao_de_saida(request_data, contexto, violacao)
+                resto = filtro_saida.MENSAGEM_RECUSA
+            if resto:
+                yield self._chunk(chunk, resto, None)
+        finally:
+            self._encerrar(contexto)
+
+    @staticmethod
+    def _chunk(modelo: ModelResponseStream, texto: str, finish_reason: str | None) -> ModelResponseStream:
+        """Novo chunk com a mesma identidade do anterior e só o texto dado."""
+        novo = modelo.model_copy(deep=True)
+        for escolha in novo.choices:
+            escolha.delta.content = texto
+            _sem_raciocinio(escolha.delta)
+            escolha.finish_reason = finish_reason
+        novo.usage = None
+        return novo
+
+    async def async_post_call_failure_hook(self, request_data: dict, original_exception, user_api_key_dict,
+                                           traceback_str=None):
+        self._encerrar(self._contexto(request_data))
+        return None
+
+    async def async_post_call_response_headers_hook(self, data: dict, user_api_key_dict, response, **kwargs):
+        bloqueio = ((data or {}).get("metadata") or {}).get("tutor_bloqueio")
+        return {"x-tutor-bloqueio": bloqueio} if bloqueio else None
