@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+import litellm
 from litellm._logging import verbose_proxy_logger
 from litellm.integrations.custom_guardrail import CustomGuardrail
 from litellm.types.utils import ModelResponse, ModelResponseStream
@@ -46,11 +47,22 @@ def _sem_raciocinio(objeto: Any) -> None:
         objeto.reasoning_content = None
 
 
-def _valor(valor: Any, padrao: str) -> str:
-    """Aceita "os.environ/NOME" como o LiteLLM faz nos litellm_params."""
+def _valor(valor: Any, padrao: Any) -> Any:
+    """Aceita "os.environ/NOME" como o LiteLLM faz nos litellm_params; sem a variável, vale o padrão."""
     if isinstance(valor, str) and valor.startswith("os.environ/"):
-        return os.environ.get(valor.split("/", 1)[1], padrao)
-    return valor or padrao
+        valor = os.environ.get(valor.split("/", 1)[1], "")
+    return padrao if valor is None or valor == "" else valor
+
+
+def _booleano(valor: Any, padrao: bool) -> bool:
+    valor = _valor(valor, padrao)
+    if isinstance(valor, bool):
+        return valor
+    return str(valor).strip().lower() in ("1", "true", "sim", "yes", "on")
+
+
+def _inteiro(valor: Any, padrao: int) -> int:
+    return int(_valor(valor, padrao))
 
 
 @dataclass
@@ -80,11 +92,11 @@ class TutorGuardrail(CustomGuardrail):
     ):
         super().__init__(**kwargs)
         self.dominios = dominios_mod.carregar(dominios or {})
-        self.max_linhas_codigo = int(max_linhas_codigo)
-        self.filtro_entrada_ativo = bool(filtro_entrada)
-        self.filtro_saida_ativo = bool(filtro_saida)
-        self.desligar_raciocinio = bool(desligar_raciocinio)
-        self.fila = Fila(int(fila_vagas), _valor(fila_politica, "fifo"))
+        self.max_linhas_codigo = _inteiro(max_linhas_codigo, 3)
+        self.filtro_entrada_ativo = _booleano(filtro_entrada, True)
+        self.filtro_saida_ativo = _booleano(filtro_saida, True)
+        self.desligar_raciocinio = _booleano(desligar_raciocinio, True)
+        self.fila = Fila(_inteiro(fila_vagas, 4), _valor(fila_politica, "fifo"))
         self.auditoria = Auditoria(_valor(log_auditoria, os.environ.get("TUTOR_AUDIT_LOG", "dados/auditoria.jsonl")))
         self._contextos: dict[str, Contexto] = {}
         verbose_proxy_logger.info(
@@ -202,10 +214,14 @@ class TutorGuardrail(CustomGuardrail):
                 yield chunk
                 if violacao:
                     self._violacao_de_saida(request_data, contexto, violacao)
-                    yield self._chunk(chunk, filtro_saida.MENSAGEM_RECUSA, "stop")
                     fechar = getattr(response, "aclose", None)
                     if fechar is not None:
                         await fechar()
+                    completa = await self._registrar_stream_interrompido(response, request_data)
+                    final = self._chunk(chunk, filtro_saida.MENSAGEM_RECUSA, "stop")
+                    if completa is not None and (request_data.get("stream_options") or {}).get("include_usage"):
+                        final.usage = completa.usage  # como o LiteLLM faria no fim do stream
+                    yield final
                     return
             resto, violacao = contexto.filtro.finalizar()
             if violacao:
@@ -215,6 +231,24 @@ class TutorGuardrail(CustomGuardrail):
                 yield self._chunk(chunk, resto, None)
         finally:
             self._encerrar(contexto)
+
+    @staticmethod
+    async def _registrar_stream_interrompido(response, request_data: dict) -> ModelResponse | None:
+        """Fechar o stream antes do fim pula o registro de sucesso do LiteLLM (callbacks, métricas, custo).
+        Dispara-o aqui com os chunks já recebidos, pelo mesmo caminho que ele usaria no fim do stream,
+        e devolve a resposta montada (com o uso de tokens estimado)."""
+        logging_obj = getattr(response, "logging_obj", None)
+        chunks = list(getattr(response, "chunks", None) or [])
+        if logging_obj is None or not chunks:
+            return None
+        try:
+            completa = litellm.stream_chunk_builder(chunks, messages=request_data.get("messages"))
+            if completa is not None:
+                await logging_obj.async_success_handler(completa, None, None, False)
+            return completa
+        except Exception:
+            verbose_proxy_logger.exception("tutor: falha ao registrar o stream interrompido")
+            return None
 
     @staticmethod
     def _chunk(modelo: ModelResponseStream, texto: str, finish_reason: str | None) -> ModelResponseStream:

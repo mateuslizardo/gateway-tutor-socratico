@@ -75,6 +75,19 @@ def pilha(tmp_path_factory):
         log.close()
 
 
+def esperar_metrica(pilha, marca: str) -> dict:
+    """Última linha do CSV de métricas que contém `marca` (o callback de log roda depois da resposta)."""
+    import csv as csv_mod
+    arquivo = pilha["dados"] / "metricas.csv"
+    for _ in range(50):
+        if arquivo.exists() and marca in arquivo.read_text():
+            linhas = [l for l in csv_mod.DictReader(arquivo.open()) if marca in ",".join(l.values())]
+            if linhas:
+                return linhas[-1]
+        time.sleep(0.1)
+    pytest.fail(f"métrica com {marca!r} não gravada")
+
+
 def cliente(pilha, chave=MASTER_KEY):
     return OpenAI(base_url=pilha["base"] + "/v1", api_key=chave, max_retries=0)
 
@@ -125,17 +138,24 @@ def test_filtro_de_entrada_recusa_sem_chamar_o_servidor(pilha):
 def test_streaming_corta_codigo_em_excesso(pilha):
     falso = pilha["falso"]
     falso.resposta = "O erro está no índice do laço.\n```c\nint a;\nint b;\nint c;\nint d;\n```\nDepois disso."
-    partes = []
+    partes, usos = [], []
     for chunk in cliente(pilha).chat.completions.create(
-            model="tutor-programacao", stream=True,
+            model="tutor-programacao", stream=True, stream_options={"include_usage": True},
             messages=[{"role": "user", "content": "Onde está o erro?"}]):
         if chunk.choices and chunk.choices[0].delta.content:
             partes.append(chunk.choices[0].delta.content)
             assert getattr(chunk.choices[0].delta, "reasoning_content", None) is None
+        if getattr(chunk, "usage", None):
+            usos.append(chunk.usage)
     texto = "".join(partes)
+    assert usos and usos[-1].completion_tokens > 0  # uso estimado chega mesmo com o corte
     assert texto.startswith("O erro está no índice do laço.\n")
     assert "int a;" not in texto and "Depois disso" not in texto
     assert "interrompida pelo tutor" in texto
+    # o corte fecha o stream antes do fim; mesmo assim a requisição tem de entrar nas métricas
+    linha = esperar_metrica(pilha, "saida:tamanho")
+    assert linha["stream"] == "True" and linha["status"] == "sucesso" and linha["dominio"] == "programacao"
+    assert float(linha["latencia_ms"]) > 0 and linha["ttft_ms"] != ""
 
 
 def test_streaming_libera_codigo_curto_e_grava_metricas(pilha):

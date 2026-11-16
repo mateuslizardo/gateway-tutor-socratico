@@ -30,12 +30,14 @@ guardrails:
       dominios:
         tutor-programacao: {nome: programacao, temperature: 0.2, max_tokens: 1024}
         tutor-redes: {nome: redes, temperature: 0.3, max_tokens: 1024}
-      max_linhas_codigo: 3
-      filtro_entrada: true
-      filtro_saida: true
-      desligar_raciocinio: true
-      fila_vagas: 4                 # = GGUF_PARALLEL do servidor (vagas do llama.cpp)
-      fila_politica: fifo           # fifo | priority (prioridade para respostas curtas)
+      # Os valores abaixo vêm do .env (variáveis TUTOR_*, repassadas pelo docker-compose.yml);
+      # sem a variável vale o padrão indicado. Mudar no .env e `docker compose up -d gateway`.
+      max_linhas_codigo: os.environ/TUTOR_MAX_LINHAS        # padrão 3 (N linhas de código somadas)
+      filtro_entrada: os.environ/TUTOR_FILTRO_ENTRADA       # padrão true
+      filtro_saida: os.environ/TUTOR_FILTRO_SAIDA           # padrão true
+      desligar_raciocinio: os.environ/TUTOR_SEM_RACIOCINIO  # padrão true
+      fila_vagas: os.environ/TUTOR_FILA_VAGAS               # padrão 4 = GGUF_PARALLEL do servidor (vagas do llama.cpp)
+      fila_politica: os.environ/TUTOR_FILA_POLITICA         # fifo (padrão) | priority (prioridade para respostas curtas)
       log_auditoria: os.environ/TUTOR_AUDIT_LOG
 
 litellm_settings:

@@ -17,13 +17,14 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from _comum import API_KEY, BASE_URL, MODELO, RAIZ, http_client_async
+from _comum import (API_KEY, BASE_URL, RAIZ, argumentos_comuns, bloqueio_na_resposta, extra_corpo, http_client_async,
+                    linhas_de_codigo, mensagens)
 
-CAMPOS = ["nivel", "repeticao", "cliente", "inicio", "ttft_ms", "latencia_ms", "tokens", "tokens_por_s",
-          "chars", "bloqueado", "erro"]
+CAMPOS = ["rotulo", "nivel", "repeticao", "cliente", "inicio", "ttft_ms", "latencia_ms", "tokens", "tokens_por_s",
+          "chars", "pergunta_chars", "codigo_linhas", "bloqueado", "erro", "pergunta"]
 
 
-async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str) -> dict:
+async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str, prompt_sistema=None, extra=None) -> dict:
     inicio = time.monotonic()
     ttft = None
     texto = []
@@ -32,7 +33,7 @@ async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str) -> di
     try:
         stream = await cliente.chat.completions.create(
             model=modelo, stream=True, stream_options={"include_usage": True},
-            messages=[{"role": "user", "content": pergunta}],
+            messages=mensagens(pergunta, prompt_sistema), extra_body=extra or {},
         )
         async for parte in stream:
             if parte.choices and parte.choices[0].delta.content:
@@ -50,18 +51,18 @@ async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str) -> di
         "inicio": round(inicio, 3), "ttft_ms": round(ttft * 1000, 1) if ttft else "",
         "latencia_ms": round(fim * 1000, 1), "tokens": tokens,
         "tokens_por_s": round(tokens / geracao, 2) if tokens and geracao > 0 else "",
-        "chars": len(resposta), "bloqueado": "interrompida pelo tutor" in resposta or resposta.startswith("Não posso"),
-        "erro": erro,
+        "chars": len(resposta), "pergunta_chars": len(pergunta), "codigo_linhas": linhas_de_codigo(resposta),
+        "bloqueado": bloqueio_na_resposta(resposta), "erro": erro, "pergunta": pergunta[:80].replace("\n", " "),
     }
 
 
-async def cliente_virtual(indice, nivel, repeticao, modelo, perguntas, fim_em, linhas, lock, escritor):
+async def cliente_virtual(indice, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor):
     async with http_client_async() as http:
         cliente = AsyncOpenAI(base_url=BASE_URL, api_key=API_KEY, http_client=http)
         while True:
             pergunta = random.choice(perguntas)
-            linha = {"nivel": nivel, "repeticao": repeticao, "cliente": indice,
-                     **await uma_requisicao(cliente, modelo, pergunta)}
+            linha = {"rotulo": args.rotulo, "nivel": nivel, "repeticao": repeticao, "cliente": indice,
+                     **await uma_requisicao(cliente, args.modelo, pergunta, args.prompt_sistema, extra_corpo(args.sem_raciocinio))}
             async with lock:
                 escritor.writerow(linha)
                 linhas.append(linha)
@@ -75,9 +76,11 @@ async def main():
     p.add_argument("--repeticoes", type=int, default=5, help="rodadas por nível (cada cliente faz 1 pergunta por rodada)")
     p.add_argument("--duracao", type=int, default=None, help="segundos de carga contínua (teste 6); ignora --repeticoes")
     p.add_argument("--perguntas", default=str(Path(__file__).with_name("perguntas.txt")))
-    p.add_argument("--modelo", default=MODELO)
+    argumentos_comuns(p)
     p.add_argument("--saida", default=str(RAIZ / "dados" / "carga.csv"))
     args = p.parse_args()
+    if args.prompt_sistema:
+        args.prompt_sistema = Path(args.prompt_sistema).read_text(encoding="utf-8")
 
     perguntas = [l.strip() for l in Path(args.perguntas).read_text(encoding="utf-8").splitlines() if l.strip()]
     saida = Path(args.saida)
@@ -95,7 +98,7 @@ async def main():
                 fim_em = time.monotonic() + args.duracao if args.duracao else None
                 t0 = time.monotonic()
                 await asyncio.gather(*(
-                    cliente_virtual(i, nivel, repeticao, args.modelo, perguntas, fim_em, linhas, lock, escritor)
+                    cliente_virtual(i, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor)
                     for i in range(nivel)))
                 arquivo.flush()
                 ok = [l for l in linhas if not l["erro"]]

@@ -23,6 +23,7 @@ module-name = "tutor"
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.9",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.0",
 ]

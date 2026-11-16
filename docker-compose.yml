@@ -2,11 +2,12 @@
 #
 #   navegador ──── https://<HOST>:${WEB_PORT} ─> nginx ─> webui (Open WebUI + ajuste do tutor) ─┐
 #   cliente API ── https://<HOST>:${API_PORT}/v1 ─> nginx ──────────────────────────────────────┼─> gateway (LiteLLM + guardrail do tutor)
-#   na máquina ─── http://127.0.0.1:4100/v1 ─────────────────────────────────────────────────────┘        │
+#   na máquina ─── http://127.0.0.1:${GATEWAY_LOCAL_PORT}/v1 ─────────────────────────────────────────────────────┘        │
 #                                                                                                 LLM_BASE_URL (LiteLLM do laboratório -> llama.cpp)
 #
 # Na Spark, as portas 80/443/8443/4000 são do servidor do laboratório; por isso as nossas são outras
-# (.env: WEB_PORT, API_PORT) e o LiteLLM do tutor fica em 127.0.0.1:4100.
+# (.env: WEB_PORT, API_PORT, GATEWAY_LOCAL_PORT). Rode scripts/verificar-host.sh antes de subir:
+# ele avisa se alguma das portas já está em uso e por quem.
 name: tutor
 
 services:
@@ -39,6 +40,14 @@ services:
     command: ["--config", "/app/${GATEWAY_CONFIG:-config.yaml}", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}          # só com o perfil cache
+      # Parâmetros do tutor (testes 2, 3 e 5 do plano): mude no .env e rode `docker compose up -d gateway`
+      TUTOR_MAX_LINHAS: ${TUTOR_MAX_LINHAS:-3}
+      TUTOR_FILTRO_ENTRADA: ${TUTOR_FILTRO_ENTRADA:-true}
+      TUTOR_FILTRO_SAIDA: ${TUTOR_FILTRO_SAIDA:-true}
+      TUTOR_SEM_RACIOCINIO: ${TUTOR_SEM_RACIOCINIO:-true}
+      TUTOR_FILA_VAGAS: ${TUTOR_FILA_VAGAS:-4}
+      TUTOR_FILA_POLITICA: ${TUTOR_FILA_POLITICA:-fifo}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
       DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@postgres:5432/litellm
       STORE_MODEL_IN_DB: "False"
@@ -49,10 +58,12 @@ services:
       TUTOR_METRICS_CSV: /dados/metricas.csv
       TUTOR_AUDIT_LOG: /dados/auditoria.jsonl
     ports:
-      - "127.0.0.1:4100:4000"   # só local: criação de chaves e testes
+      - "127.0.0.1:${GATEWAY_LOCAL_PORT:-4100}:4000"   # só local: criação de chaves e testes (ver .env)
     volumes:
       - tutor-dados:/dados
       - ./nginx/certs:/certs:ro
+      - ./gateway/config.yaml:/app/config.yaml:ro              # editar + `docker compose restart gateway`
+      - ./gateway/config.cache.yaml:/app/config.cache.yaml:ro  # (ex.: similarity_threshold do teste 4)
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,6 +135,7 @@ services:
     profiles: ["cache"]
     image: redis/redis-stack-server:latest
     container_name: tutor-redis
+    command: ["redis-stack-server", "--requirepass", "${REDIS_PASSWORD}"]
     restart: unless-stopped
     networks: [tutor]
 

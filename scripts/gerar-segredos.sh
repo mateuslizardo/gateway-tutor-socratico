@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] || cp .env.example .env
 sed -i 's/\r$//' .env
-for VAR in LITELLM_MASTER_KEY LITELLM_SALT_KEY POSTGRES_PASSWORD WEBUI_SECRET_KEY; do
+for VAR in LITELLM_MASTER_KEY LITELLM_SALT_KEY POSTGRES_PASSWORD WEBUI_SECRET_KEY REDIS_PASSWORD; do
   if ! grep -qE "^${VAR}=" .env; then echo "${VAR}=" >> .env; fi
   if grep -qE "^${VAR}=(\"\"|''|(sk-)?troque.*)?$" .env; then
     VAL=$(openssl rand -hex 32)

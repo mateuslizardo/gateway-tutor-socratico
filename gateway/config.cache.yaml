@@ -29,12 +29,13 @@ guardrails:
       dominios:
         tutor-programacao: {nome: programacao, temperature: 0.2, max_tokens: 1024}
         tutor-redes: {nome: redes, temperature: 0.3, max_tokens: 1024}
-      max_linhas_codigo: 3
-      filtro_entrada: true
-      filtro_saida: true
-      desligar_raciocinio: true
-      fila_vagas: 4
-      fila_politica: fifo
+      # Valores do .env (TUTOR_*), como em config.yaml; sem a variável vale o padrão.
+      max_linhas_codigo: os.environ/TUTOR_MAX_LINHAS        # 3
+      filtro_entrada: os.environ/TUTOR_FILTRO_ENTRADA       # true
+      filtro_saida: os.environ/TUTOR_FILTRO_SAIDA           # true
+      desligar_raciocinio: os.environ/TUTOR_SEM_RACIOCINIO  # true
+      fila_vagas: os.environ/TUTOR_FILA_VAGAS               # 4
+      fila_politica: os.environ/TUTOR_FILA_POLITICA         # fifo | priority
       log_auditoria: os.environ/TUTOR_AUDIT_LOG
 
 litellm_settings:
@@ -46,6 +47,7 @@ litellm_settings:
     type: redis-semantic
     host: redis
     port: 6379
+    password: os.environ/REDIS_PASSWORD      # o LiteLLM exige senha no cache semântico
     similarity_threshold: 0.9              # variável do teste 4
     redis_semantic_cache_embedding_model: embeddings-cache
     supported_call_types: [acompletion]    # só o chat; o guardrail desliga o cache quando há arquivo anexado
