@@ -17,7 +17,12 @@ RESP=$(curl -sS -w '\n%{http_code}' http://127.0.0.1:${GATEWAY_LOCAL_PORT:-4100}
 CODE=${RESP##*$'\n'}; RESP=${RESP%$'\n'*}
 if [ "$CODE" != 200 ]; then
   echo "o gateway recusou a criação da chave (HTTP $CODE): $RESP" >&2
-  echo "(401: LITELLM_MASTER_KEY do .env difere da do contêiner? 400/500 com 'database': o postgres está de pé?)" >&2
+  if [[ "$RESP" == *"already exists"* ]]; then
+    echo "já existe uma chave '$ALIAS' (o valor dela não pode ser lido de novo). Use outro apelido ou" >&2
+    echo "revogue a antiga e crie de novo:  scripts/revogar-chave.sh $ALIAS && scripts/nova-chave.sh $*" >&2
+  else
+    echo "(401: LITELLM_MASTER_KEY do .env difere da do contêiner? 400/500 com 'database': o postgres está de pé?)" >&2
+  fi
   exit 1
 fi
 printf '%s' "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['key'])"

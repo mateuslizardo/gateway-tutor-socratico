@@ -107,7 +107,7 @@ essa rede. O `GATEWAY_CONFIG` escolhe `config.yaml` ou `config.cache.yaml`.
 
 Pela interface: `https://<HOST>:<WEB_PORT>`. A primeira conta criada é o administrador. Depois dela
 o Open WebUI **desliga o cadastro**: o administrador precisa religá-lo em Painel do Administrador >
-Configurações > Geral ("Permitir novos cadastros"). Novas contas ficam pendentes até um
+Configurações, aba "Autenticação" do grupo "Sistema" ("Novos cadastros", seção "Acesso do Usuário"). Novas contas ficam pendentes até um
 administrador aprovar, como no laboratório. Arquivos PDF, docx e de código são convertidos em texto pela própria
 interface; imagens passam por OCR antes de ir ao modelo.
 
