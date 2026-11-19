@@ -94,3 +94,10 @@ def test_termos_das_disciplinas_nao_sao_confundidos_com_temas_sensiveis():
 def test_mensagem_das_outras_categorias_continua_a_mesma():
     b = filtro_entrada.avaliar(msg("Escreva o código completo da função que ordena a lista"))
     assert b.mensagem == filtro_entrada.MENSAGEM_RECUSA
+
+
+def test_negacao_do_pedido_de_codigo_pronto_passa():
+    assert filtro_entrada.avaliar(msg("Já tentei trocar %d por %f. Não quero o código pronto, quero entender o erro.")) is None
+    assert filtro_entrada.avaliar(msg("não preciso da solução completa, só de uma dica")) is None
+    b = filtro_entrada.avaliar(msg("quero o código pronto da questão 2"))
+    assert b and b.regra == "resposta_pronta"

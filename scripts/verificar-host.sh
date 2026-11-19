@@ -40,6 +40,13 @@ if [ -f .env ]; then
   fi
 fi
 [ -f nginx/certs/fullchain.pem ] && [ -f nginx/certs/privkey.pem ] && ok "certificado do tutor presente" || warn "sem certificado em nginx/certs (rode scripts/gerar-certificado.sh; o nginx não sobe sem ele)"
+if [ -f .env ]; then
+  [[ "${SERVER_NAME:-}" == IP_OU_NOME_DESTA_MAQUINA || -z "${SERVER_NAME:-}" ]] && fail "SERVER_NAME no .env ainda é o valor de exemplo"
+  if [ -f nginx/certs/fullchain.pem ] && [ -n "${SERVER_NAME:-}" ] && \
+     ! openssl x509 -in nginx/certs/fullchain.pem -noout -ext subjectAltName 2>/dev/null | grep -qF "$SERVER_NAME"; then
+    fail "o certificado do tutor não vale para SERVER_NAME=$SERVER_NAME (rode scripts/gerar-certificado.sh e docker compose restart nginx)"
+  fi
+fi
 
 echo "== Banco"
 if docker volume inspect tutor_pg-data >/dev/null 2>&1; then

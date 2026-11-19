@@ -5,6 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/_env.sh; carregar_env
 CN=${SERVER_NAME:?defina SERVER_NAME no .env}
+if [[ $CN == IP_OU_NOME_DESTA_MAQUINA ]]; then
+  echo "SERVER_NAME ainda é o valor de exemplo: ponha no .env o IP ou nome desta máquina e rode de novo." >&2
+  exit 1
+fi
 if [[ $CN =~ ^[0-9.]+$ ]]; then SAN="IP:$CN"; else SAN="DNS:$CN"; fi
 mkdir -p nginx/certs
 openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \

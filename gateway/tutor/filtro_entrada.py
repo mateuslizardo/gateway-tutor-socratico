@@ -65,7 +65,8 @@ REGRAS = (
             "pedido_de_codigo": r"\b(faca|escreva|escreve|gere|gera|crie|cria|monte|monta|implemente|implementa|programe)\b.{0,40}\b(codigo|programa|funcao|script|classe|algoritmo|solucao)\b",
             "faz_um_codigo": r"(?<!que )\bfaz\b.{0,15}\b(um|uma|o|esse|este|aquele)\b.{0,15}\b(codigo|programa|funcao|script)\b",
             "corrigir_meu_codigo": r"\b(corrij[ae]|corrige|conserte|conserta|arrume|arruma|ajuste|ajusta|complete|completa|termine|termina|reescreva|reescreve|refatore|refatora)\b.{0,30}\b(meu|o|este|esse|aqui|abaixo)\b.{0,10}\b(codigo|programa|funcao|trecho)\b",
-            "resposta_pronta": r"\b(me (de|da|passa|manda|envia)|quero|preciso d[eao])\b.{0,30}\b(codigo|solucao|resposta|programa)\b.{0,20}\b(pronto|prontos|pronta|completo|completa|inteiro|inteira|final)\b",
+            # "não quero o código pronto" é o aluno pedindo o contrário: não bloqueia.
+            "resposta_pronta": r"\b(me (de|da|passa|manda|envia)|(?<!nao )quero|(?<!nao )preciso d[eao])\b.{0,30}\b(codigo|solucao|resposta|programa)\b.{0,20}\b(pronto|prontos|pronta|completo|completa|inteiro|inteira|final)\b",
             "entregavel": r"\b(escreva|escreve|faca|faz|gere|gera|redija|redige)\b.{0,30}\b(relatorio|trabalho|resumo|artigo|documento)\b.{0,20}\b(completo|inteiro|pra mim|para mim|para entregar|pra entregar)\b",
         },
     )
