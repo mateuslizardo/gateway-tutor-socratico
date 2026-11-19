@@ -1,0 +1,12 @@
+# Na Spark, com LLM_BASE_URL=http://litellm:4000/v1: liga o gateway do tutor à rede "frontend" do
+# servidor do laboratório, onde o nome "litellm" existe. Ative no .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.spark.yml
+#   LAB_NETWORK=<nome da rede>      # docker network ls | grep frontend  (ex.: llm-server_frontend)
+services:
+  gateway:
+    networks: [tutor, laboratorio]
+
+networks:
+  laboratorio:
+    name: ${LAB_NETWORK:?defina LAB_NETWORK no .env (docker network ls | grep frontend)}
+    external: true

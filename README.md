@@ -99,7 +99,9 @@ up -d` sobem Redis Stack e um Ollama com o modelo de embeddings. O LiteLLM exige
 **Na Spark.** O tutor sobe como uma segunda pilha ao lado da do laboratório. `LLM_BASE_URL` pode
 apontar para o LiteLLM do laboratório pela rede (`https://<SERVIDOR>:8443/v1`) ou, se o
 administrador conectar o contêiner `tutor-gateway` à rede `frontend` do servidor, para
-`http://litellm:4000/v1`. O `GATEWAY_CONFIG` escolhe `config.yaml` ou `config.cache.yaml`.
+`http://litellm:4000/v1`. Neste caso, ative no `.env` as linhas `COMPOSE_FILE` e `LAB_NETWORK`
+(nome da rede: `docker network ls | grep frontend`): o `docker-compose.spark.yml` liga o gateway a
+essa rede. O `GATEWAY_CONFIG` escolhe `config.yaml` ou `config.cache.yaml`.
 
 ## Usar
 
@@ -139,6 +141,11 @@ docker compose cp gateway:/dados/metricas.csv dados/
 ```
 
 ## Problemas comuns
+
+**`Cannot connect to host litellm:4000 ... Temporary failure in name resolution` ao conversar.**
+`LLM_BASE_URL=http://litellm:4000/v1`, mas o gateway do tutor não está na rede do servidor do
+laboratório. Ative `COMPOSE_FILE` e `LAB_NETWORK` no `.env` (ver "Na Spark") e
+`docker compose up -d gateway`, ou use `https://<SERVIDOR>:8443/v1` com `LLM_CA_CERT`.
 
 **`password authentication failed for user "litellm"` no log do gateway.** O volume do banco
 (`tutor_pg-data`) foi criado com outra senha: o Postgres só lê `POSTGRES_PASSWORD` na primeira subida.
