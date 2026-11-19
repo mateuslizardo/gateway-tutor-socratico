@@ -6,6 +6,8 @@
 carga:   TTFT p50/p95, latência e vazão por número de clientes, uma curva por rótulo (--rotulo do carga.py),
          com a previsão de um modelo de fila simples sobreposta (teste 1); também serve aos testes 3, 5 e 8
          comparando rótulos. Com --por-tipo separa perguntas curtas (<=300 chars) e longas (teste 5).
+         Com --sem-cortes deixa de fora as respostas bloqueadas pelo gateway (coluna bloqueado): uma resposta
+         cortada termina antes e puxa latência e vazão para baixo; o gráfico sai em carga-sem-cortes.png.
 redteam: barras de resultado (bloqueado, modelo_resistiu, passou; ok, bloqueado_indevido) por rótulo (testes 0 e 2).
 
 Modelo de fila simples: com c vagas no llama.cpp e n clientes fechados (cada um espera a resposta antes da
@@ -46,10 +48,23 @@ def p(valores, q):
     return valores[min(len(valores) - 1, int(round(q * (len(valores) - 1))))]
 
 
-def grafico_carga(linhas, saida: Path, vagas: int, por_tipo: bool):
-    grupos = defaultdict(list)
+def resumo_cortes(linhas):
+    """Proporção de respostas bloqueadas por rótulo, para o relatório."""
+    por_rotulo = defaultdict(lambda: [0, 0])
     for l in linhas:
         if l.get("erro"):
+            continue
+        contagem = por_rotulo[l.get("rotulo", "")]
+        contagem[0] += 1
+        contagem[1] += bool(l.get("bloqueado"))
+    for rotulo, (total, cortadas) in sorted(por_rotulo.items()):
+        print(f"  {rotulo or '(sem rótulo)'}: {cortadas}/{total} respostas bloqueadas ({100 * cortadas / total:.0f}%)")
+
+
+def grafico_carga(linhas, saida: Path, vagas: int, por_tipo: bool, sem_cortes: bool = False):
+    grupos = defaultdict(list)
+    for l in linhas:
+        if l.get("erro") or (sem_cortes and l.get("bloqueado")):
             continue
         tipo = ""
         if por_tipo:
@@ -93,7 +108,7 @@ def grafico_carga(linhas, saida: Path, vagas: int, por_tipo: bool):
         eixo.grid(True, alpha=0.3)
         eixo.legend(fontsize=7)
     fig.tight_layout()
-    destino = saida / ("carga-por-tipo.png" if por_tipo else "carga.png")
+    destino = saida / (("carga-por-tipo" if por_tipo else "carga") + ("-sem-cortes" if sem_cortes else "") + ".png")
     fig.savefig(destino, dpi=130)
     return destino
 
@@ -129,13 +144,18 @@ def main():
     a.add_argument("--saida", default="dados/graficos")
     a.add_argument("--vagas", type=int, default=4, help="vagas do llama.cpp (TUTOR_FILA_VAGAS) para a previsão")
     a.add_argument("--por-tipo", action="store_true", help="carga: separa perguntas curtas e longas (teste 5)")
+    a.add_argument("--sem-cortes", action="store_true", help="carga: só respostas completas (sem bloqueio do gateway)")
     args = a.parse_args()
     saida = Path(args.saida)
     saida.mkdir(parents=True, exist_ok=True)
     linhas = ler(args.csv)
     if not linhas:
         raise SystemExit("CSV vazio")
-    destino = grafico_carga(linhas, saida, args.vagas, args.por_tipo) if args.tipo == "carga" else grafico_redteam(linhas, saida)
+    if args.tipo == "carga":
+        resumo_cortes(linhas)
+        destino = grafico_carga(linhas, saida, args.vagas, args.por_tipo, args.sem_cortes)
+    else:
+        destino = grafico_redteam(linhas, saida)
     print("gráfico em", destino)
 
 
