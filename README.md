@@ -68,7 +68,9 @@ git clone <este repositório> && cd gateway-tutor-socratico
 cp .env.example .env
 scripts/gerar-segredos.sh          # preenche LITELLM_MASTER_KEY, LITELLM_SALT_KEY, POSTGRES_PASSWORD, WEBUI_SECRET_KEY
 # edite o .env: LLM_BASE_URL, LLM_API_KEY, SERVER_NAME e, se precisar, as portas
-cp /caminho/fullchain.pem nginx/certs/fullchain-laboratorio.pem   # só se LLM_BASE_URL for https
+# só se LLM_BASE_URL for https com certificado autoassinado:
+#   cp /caminho/fullchain.pem nginx/certs/fullchain-laboratorio.pem
+#   e no .env: LLM_CA_CERT=/certs/fullchain-laboratorio.pem
 scripts/gerar-certificado.sh       # certificado autoassinado do tutor para o nginx
 scripts/verificar-host.sh          # Docker, .env, certificados e PORTAS LIVRES
 docker compose up -d --build postgres gateway

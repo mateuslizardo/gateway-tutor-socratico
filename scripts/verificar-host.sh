@@ -25,8 +25,18 @@ if [ -f .env ]; then
   [ -n "${WEBUI_GATEWAY_KEY:-}" ] && ok "WEBUI_GATEWAY_KEY definida" || warn "WEBUI_GATEWAY_KEY vazia: rode scripts/chave-webui.sh depois de subir o gateway"
   [ -n "${LLM_API_KEY:-}" ] && [[ "${LLM_API_KEY}" != sk-chave-sem-limite* ]] && ok "LLM_API_KEY definida" || fail "LLM_API_KEY do servidor do laboratório não definida"
   [[ "${LLM_BASE_URL:-}" == http* ]] && [[ "${LLM_BASE_URL}" != *IP_DO_SERVIDOR* ]] && ok "LLM_BASE_URL=$LLM_BASE_URL" || fail "LLM_BASE_URL não definida"
-  if [[ "${LLM_BASE_URL:-}" == https://* ]]; then
-    [ -f nginx/certs/fullchain-laboratorio.pem ] && ok "certificado do laboratório presente" || fail "copie o fullchain.pem do laboratório para nginx/certs/fullchain-laboratorio.pem"
+  if [ -n "${LLM_CA_CERT:-}" ]; then
+    # o contêiner monta ./nginx/certs em /certs
+    LOCAL_CA="nginx/certs/${LLM_CA_CERT#/certs/}"
+    if [[ "$LLM_CA_CERT" != /certs/* ]]; then
+      fail "LLM_CA_CERT=$LLM_CA_CERT deve ficar em /certs/ (é ./nginx/certs dentro do contêiner)"
+    elif [ -f "$LOCAL_CA" ]; then
+      ok "certificado do laboratório presente ($LOCAL_CA)"
+    else
+      fail "LLM_CA_CERT aponta para $LOCAL_CA, que não existe: o gateway cai na partida. Copie o arquivo ou comente LLM_CA_CERT"
+    fi
+  elif [[ "${LLM_BASE_URL:-}" == https://* ]]; then
+    warn "LLM_BASE_URL é https sem LLM_CA_CERT: funciona só se o certificado do laboratório for público"
   fi
 fi
 [ -f nginx/certs/fullchain.pem ] && [ -f nginx/certs/privkey.pem ] && ok "certificado do tutor presente" || warn "sem certificado em nginx/certs (rode scripts/gerar-certificado.sh; o nginx não sobe sem ele)"

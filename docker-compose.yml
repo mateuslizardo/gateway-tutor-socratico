@@ -54,7 +54,9 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL}         # servidor do laboratório
       LLM_API_KEY: ${LLM_API_KEY}           # chave do administrador, sem limite por minuto
       # Só usado se o arquivo existir (LLM_BASE_URL https com certificado autoassinado do laboratório).
-      SSL_CERT_FILE: /certs/fullchain-laboratorio.pem
+      # Vazio = certificados públicos (padrão). Só preencha LLM_CA_CERT no .env se o LLM_BASE_URL for https com
+      # certificado autoassinado; um caminho para arquivo inexistente derruba o gateway na partida.
+      SSL_CERT_FILE: ${LLM_CA_CERT:-}
       TUTOR_METRICS_CSV: /dados/metricas.csv
       TUTOR_AUDIT_LOG: /dados/auditoria.jsonl
     ports:
