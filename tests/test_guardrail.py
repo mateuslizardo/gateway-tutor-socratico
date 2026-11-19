@@ -45,6 +45,14 @@ async def test_modelo_fora_do_tutor_passa_intocado(guardrail):
     assert await guardrail.async_pre_call_hook(CHAVE, None, dict(data), "aembedding") == data
 
 
+@pytest.mark.parametrize("call_type", ["aresponses", "atext_completion", "anthropic_messages"])
+async def test_modelo_do_tutor_fora_do_chat_e_recusado(guardrail, call_type):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as erro:
+        await guardrail.async_pre_call_hook(CHAVE, None, {"model": "tutor-programacao", "input": "x"}, call_type)
+    assert erro.value.status_code == 400 and "chat/completions" in erro.value.detail
+
+
 async def test_filtro_de_entrada_vira_mock_response_e_vai_para_auditoria(guardrail, tmp_path):
     data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("Escreva o código completo do trabalho"),
                                                "acompletion")

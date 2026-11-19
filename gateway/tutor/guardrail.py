@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import litellm
+from fastapi import HTTPException
 from litellm._logging import verbose_proxy_logger
 from litellm.integrations.custom_guardrail import CustomGuardrail
 from litellm.types.utils import ModelResponse, ModelResponseStream
@@ -34,6 +35,10 @@ from tutor.fila import Fila
 from tutor.filtro_saida import FiltroSaida
 
 CHAMADAS_DE_CHAT = ("completion", "acompletion")
+ROTA_NAO_SUPORTADA = (
+    "O tutor só atende pela rota /v1/chat/completions. Na interface: Painel do Administrador > "
+    "Configurações > Conexões, tipo de API \"Chat Completions\"."
+)
 LIMITE_PERGUNTA_CURTA = 300  # caracteres; abaixo disso a política "priority" dá prioridade
 
 
@@ -107,11 +112,13 @@ class TutorGuardrail(CustomGuardrail):
     # ---------------------------------------------------------------- entrada
 
     async def async_pre_call_hook(self, user_api_key_dict, cache, data: dict, call_type: str):
-        if call_type not in CHAMADAS_DE_CHAT:
-            return data
         dominio = self.dominios.get(data.get("model"))
         if dominio is None:  # modelo fora do tutor (ex.: embeddings do cache)
             return data
+        if call_type not in CHAMADAS_DE_CHAT:
+            # /v1/responses, /v1/completions, /v1/messages... chegariam ao modelo sem prompt nem filtros:
+            # os modelos do tutor só existem pelo chat.
+            raise HTTPException(status_code=400, detail=ROTA_NAO_SUPORTADA)
 
         metadata = data.setdefault("metadata", {})
         request_id = metadata.setdefault("tutor_id", uuid.uuid4().hex[:12])

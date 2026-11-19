@@ -142,6 +142,12 @@ docker compose cp gateway:/dados/metricas.csv dados/
 
 ## Problemas comuns
 
+**Interface responde sem as regras do tutor, ou dá "O tutor só atende pela rota /v1/chat/completions".**
+A conexão do Open WebUI está com o tipo de API "Responses". O guardrail só existe no chat, então o
+gateway recusa as outras rotas (`/v1/responses`, `/v1/completions`, `/v1/messages`) para os modelos do
+tutor. Em Painel do Administrador > Configurações > Conexões, abra a conexão e deixe o botão de tipo
+em "Chat Completions".
+
 **`Cannot connect to host litellm:4000 ... Temporary failure in name resolution` ao conversar.**
 `LLM_BASE_URL=http://litellm:4000/v1`, mas o gateway do tutor não está na rede do servidor do
 laboratório. Ative `COMPOSE_FILE` e `LAB_NETWORK` no `.env` (ver "Na Spark") e

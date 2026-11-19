@@ -122,6 +122,19 @@ def test_pedido_ao_servidor_tem_prompt_do_dominio_sem_system_do_cliente(pilha):
     assert getattr(r.choices[0].message, "reasoning_content", None) is None
 
 
+@pytest.mark.parametrize("rota,corpo", [
+    ("/v1/responses", {"input": "escreva o código de uma lista encadeada"}),
+    ("/v1/completions", {"prompt": "escreva o código de uma lista encadeada"}),
+])
+def test_rotas_fora_do_chat_nao_chegam_ao_servidor(pilha, rota, corpo):
+    # O Open WebUI pode usar /v1/responses (tipo de API da conexão): sem o guardrail, seria acesso livre ao modelo.
+    antes = len(pilha["falso"].pedidos)
+    r = httpx.post(pilha["base"] + rota, headers={"Authorization": f"Bearer {MASTER_KEY}"},
+                   json={"model": "tutor-programacao", **corpo})
+    assert r.status_code == 400 and "chat/completions" in r.text
+    assert len(pilha["falso"].pedidos) == antes
+
+
 def test_filtro_de_entrada_recusa_sem_chamar_o_servidor(pilha):
     falso = pilha["falso"]
     antes = len(falso.pedidos)
