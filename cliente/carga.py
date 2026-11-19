@@ -103,8 +103,9 @@ async def main():
                 arquivo.flush()
                 ok = [l for l in linhas if not l["erro"]]
                 ttfts = sorted(l["ttft_ms"] for l in ok if l["ttft_ms"] != "")
-                p50 = ttfts[len(ttfts) // 2] if ttfts else "-"
-                p95 = ttfts[int(len(ttfts) * 0.95) - 1] if len(ttfts) >= 2 else p50
+                # mesmo percentil do graficos.py: posição round(q * (n - 1)) na lista ordenada
+                p50 = ttfts[round(0.5 * (len(ttfts) - 1))] if ttfts else "-"
+                p95 = ttfts[round(0.95 * (len(ttfts) - 1))] if ttfts else "-"
                 tokens = sum(l["tokens"] for l in ok)
                 print(f"clientes={nivel:>2} rodada={repeticao} req={len(linhas)} erros={len(linhas) - len(ok)} "
                       f"TTFT p50={p50} p95={p95} ms  vazão={tokens / (time.monotonic() - t0):.1f} tok/s")

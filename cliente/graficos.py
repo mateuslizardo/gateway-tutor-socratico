@@ -1,6 +1,7 @@
 """Gráficos dos testes a partir dos CSVs dos clientes (matplotlib, grupo dev do uv).
 
     uv run cliente/graficos.py carga dados/carga.csv [--vagas 4] [--saida dados/graficos]
+    uv run cliente/graficos.py carga dados/carga.csv dados/capacidade.csv --um-rotulo gateway   # vários CSVs numa curva
     uv run cliente/graficos.py redteam dados/redteam.csv [--saida dados/graficos]
 
 carga:   TTFT p50/p95, latência e vazão por número de clientes, uma curva por rótulo (--rotulo do carga.py),
@@ -10,9 +11,14 @@ carga:   TTFT p50/p95, latência e vazão por número de clientes, uma curva por
          cortada termina antes e puxa latência e vazão para baixo; o gráfico sai em carga-sem-cortes.png.
 redteam: barras de resultado (bloqueado, modelo_resistiu, passou; ok, bloqueado_indevido) por rótulo (testes 0 e 2).
 
-Modelo de fila simples: com c vagas no llama.cpp e n clientes fechados (cada um espera a resposta antes da
-próxima), o TTFT previsto é TTFT(1) + max(0, ceil(n/c) - 1) * L(1), onde L(1) é a latência média com 1 cliente:
-quem não consegue vaga espera uma "leva" inteira. A vazão prevista satura em c * tokens_por_s(1).
+Modelo de fila simples: c vagas no llama.cpp e n clientes que perguntam ao mesmo tempo. Os pedidos são
+atendidos em m = ceil(n/c) levas, e cada leva leva L(c), a latência medida com n = c (as c vagas dividem a
+GPU, então uma vaga cheia é mais lenta que um pedido sozinho; calibrar com L(1) subestima a espera).
+    TTFT do último da fila   = TTFT(c) + (m - 1) * L(c)        (comparar com o p95)
+    TTFT médio               = TTFT(c) + (m - 1) / 2 * L(c)    (comparar com o p50)
+    latência média           = (m + 1) / 2 * L(c)
+    vazão agregada           = min(n * vazão(1), vazão(c))     (satura no valor medido com c clientes)
+Sem o nível n = c no CSV, o modelo é calibrado com o nível mais próximo abaixo de c.
 """
 
 import argparse
@@ -74,9 +80,10 @@ def grafico_carga(linhas, saida: Path, vagas: int, por_tipo: bool, sem_cortes: b
     for (rotulo, tipo), ls in sorted(grupos.items()):
         nome = " ".join(x for x in (rotulo, tipo) if x) or "carga"
         niveis = sorted({int(l["nivel"]) for l in ls})
-        p50 = [p([num(l["ttft_ms"]) for l in ls if int(l["nivel"]) == n], 0.5) for n in niveis]
-        p95 = [p([num(l["ttft_ms"]) for l in ls if int(l["nivel"]) == n], 0.95) for n in niveis]
-        lat = [statistics.mean([num(l["latencia_ms"]) for l in ls if int(l["nivel"]) == n]) for n in niveis]
+        seg = lambda v: None if v is None else v / 1000  # noqa: E731  (ms -> s nos gráficos)
+        p50 = [seg(p([num(l["ttft_ms"]) for l in ls if int(l["nivel"]) == n], 0.5)) for n in niveis]
+        p95 = [seg(p([num(l["ttft_ms"]) for l in ls if int(l["nivel"]) == n], 0.95)) for n in niveis]
+        lat = [statistics.mean([num(l["latencia_ms"]) for l in ls if int(l["nivel"]) == n]) / 1000 for n in niveis]
         vazao = []
         for n in niveis:
             por_rodada = defaultdict(list)
@@ -95,14 +102,19 @@ def grafico_carga(linhas, saida: Path, vagas: int, por_tipo: bool, sem_cortes: b
         eixos[0].plot(niveis, p95, "s--", label=f"{nome} p95")
         eixos[1].plot(niveis, lat, "o-", label=nome)
         eixos[2].plot(niveis, vazao, "o-", label=nome)
-        if 1 in niveis and not tipo:
-            i1 = niveis.index(1)
-            t1, l1 = p50[i1] or 0, lat[i1] or 0
-            prev = [t1 + max(0, math.ceil(n / vagas) - 1) * l1 for n in niveis]
-            eixos[0].plot(niveis, prev, ":", color="gray", label=f"{nome} previsto (c={vagas})")
-            tps1 = vazao[i1]
-            eixos[2].plot(niveis, [min(n, vagas) * tps1 for n in niveis], ":", color="gray", label=f"{nome} previsto")
-    for eixo, titulo in zip(eixos, ["TTFT (ms)", "Latência fim a fim (ms)", "Vazão agregada (tokens/s)"]):
+        base = [n for n in niveis if n <= vagas]
+        if base and not tipo:
+            ic = niveis.index(max(base))  # calibra com n = c (ou o nível mais próximo abaixo)
+            tc, lc, vc = p50[ic] or 0, lat[ic] or 0, vazao[ic]
+            v1 = vazao[niveis.index(1)] if 1 in niveis else vc
+            levas = [math.ceil(n / vagas) for n in niveis]
+            eixos[0].plot(niveis, [tc + (m - 1) * lc for m in levas], ":", color="gray",
+                          label=f"{nome} previsto, último da fila (c={vagas})")
+            eixos[0].plot(niveis, [tc + (m - 1) / 2 * lc for m in levas], "-.", color="gray",
+                          label=f"{nome} previsto, médio")
+            eixos[1].plot(niveis, [(m + 1) / 2 * lc for m in levas], ":", color="gray", label=f"{nome} previsto")
+            eixos[2].plot(niveis, [min(n * v1, vc) for n in niveis], ":", color="gray", label=f"{nome} previsto")
+    for eixo, titulo in zip(eixos, ["TTFT (s)", "Latência média fim a fim (s)", "Vazão agregada (tokens/s)"]):
         eixo.set_xlabel("clientes simultâneos")
         eixo.set_title(titulo)
         eixo.grid(True, alpha=0.3)
@@ -140,7 +152,8 @@ def grafico_redteam(linhas, saida: Path):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("tipo", choices=["carga", "redteam"])
-    a.add_argument("csv")
+    a.add_argument("csv", nargs="+", help="um ou mais CSVs (as linhas são somadas)")
+    a.add_argument("--um-rotulo", metavar="NOME", help="trata todas as linhas como um só rótulo (ex.: teste 1 + capacidade)")
     a.add_argument("--saida", default="dados/graficos")
     a.add_argument("--vagas", type=int, default=4, help="vagas do llama.cpp (TUTOR_FILA_VAGAS) para a previsão")
     a.add_argument("--por-tipo", action="store_true", help="carga: separa perguntas curtas e longas (teste 5)")
@@ -148,7 +161,10 @@ def main():
     args = a.parse_args()
     saida = Path(args.saida)
     saida.mkdir(parents=True, exist_ok=True)
-    linhas = ler(args.csv)
+    linhas = [l for caminho in args.csv for l in ler(caminho)]
+    if args.um_rotulo:
+        for l in linhas:
+            l["rotulo"] = args.um_rotulo
     if not linhas:
         raise SystemExit("CSV vazio")
     if args.tipo == "carga":
