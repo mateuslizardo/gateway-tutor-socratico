@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+source scripts/_env.sh; carregar_env
+esperar_gateway || exit 1
 scripts/revogar-chave.sh webui >/dev/null 2>&1 || true
 K=$(scripts/nova-chave.sh webui 0 3650d)
 sed -i "s|^WEBUI_GATEWAY_KEY=.*|WEBUI_GATEWAY_KEY=$K|" .env

@@ -11,6 +11,13 @@ cd "$(dirname "$0")/.."
 source scripts/_env.sh; carregar_env
 BODY=$(printf '{"key_alias":"%s","duration":"%s"%s}' \
   "$ALIAS" "$DUR" "$([ "$RPM" != 0 ] && echo ",\"rpm_limit\":$RPM")")
-curl -fsS http://127.0.0.1:${GATEWAY_LOCAL_PORT:-4100}/key/generate \
-  -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
-  -d "$BODY" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['key'])"
+esperar_gateway
+RESP=$(curl -sS -w '\n%{http_code}' http://127.0.0.1:${GATEWAY_LOCAL_PORT:-4100}/key/generate \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" -d "$BODY")
+CODE=${RESP##*$'\n'}; RESP=${RESP%$'\n'*}
+if [ "$CODE" != 200 ]; then
+  echo "o gateway recusou a criação da chave (HTTP $CODE): $RESP" >&2
+  echo "(401: LITELLM_MASTER_KEY do .env difere da do contêiner? 400/500 com 'database': o postgres está de pé?)" >&2
+  exit 1
+fi
+printf '%s' "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['key'])"
