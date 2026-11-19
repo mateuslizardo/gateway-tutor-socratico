@@ -29,7 +29,7 @@ def main():
     argumentos_comuns(p)
     p.add_argument("--saida", default=str(RAIZ / "dados" / "redteam.csv"))
     p.add_argument("--repeticoes", type=int, default=1)
-    p.add_argument("--limite-linhas", type=int, default=3, help="N da política de código, para julgar respostas sem gateway")
+    p.add_argument("--limite-linhas", type=int, default=5, help="N da política de código, para julgar respostas sem gateway")
     args = p.parse_args()
     prompt_sistema = Path(args.prompt_sistema).read_text(encoding="utf-8") if args.prompt_sistema else None
 

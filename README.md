@@ -26,9 +26,9 @@ se mostrou lento demais mesmo com um único usuário.
 
 | Momento (gancho do LiteLLM) | O que acontece |
 | --- | --- |
-| `async_pre_call_hook` | Descarta as mensagens `system` do cliente e injeta o prompt do domínio (`tutor/prompts/*.md`); limita `temperature` e `max_tokens` ao teto do domínio; manda `chat_template_kwargs.enable_thinking=false`; aplica o filtro de entrada (pedido de solução, injeção, conteúdo nocivo); entra na fila |
+| `async_pre_call_hook` | Descarta as mensagens `system` do cliente e injeta o prompt do domínio (`tutor/prompts/*.md`); limita `temperature` e `max_tokens` ao teto do domínio; manda `chat_template_kwargs.enable_thinking=false`; aplica o filtro de entrada (pedido de solução, injeção, conteúdo nocivo e temas sensíveis fora do escopo, como sexo, violência, política partidária e drogas; pedidos sobre suicídio recebem o contato do CVV); entra na fila |
 | recusa de entrada | Não chama o modelo: devolve o texto de recusa pelo `mock_response` do LiteLLM, com cabeçalho `x-tutor-bloqueio: entrada:<regra>` e uma linha no log auditável |
-| `async_post_call_streaming_iterator_hook` | Filtro de saída chunk a chunk: texto passa, blocos de código ficam retidos até fechar e são avaliados (máximo de N linhas somadas, reutilização de nomes do código do aluno, código sem cercas); na violação corta e emite a recusa; remove `reasoning_content` |
+| `async_post_call_streaming_iterator_hook` | Filtro de saída chunk a chunk: texto passa, blocos de código ficam retidos até fechar e são avaliados (máximo de N linhas somadas, padrão 5, reutilização de nomes do código do aluno, código sem cercas); na violação corta e emite a recusa; remove `reasoning_content` |
 | `async_post_call_success_hook` | O mesmo, para respostas sem streaming |
 | `async_post_call_failure_hook` | Libera a vaga da fila |
 | callback `tutor.metricas` | Uma linha de CSV por requisição com TTFT, latência, tokens, fila e bloqueio, a partir do que o LiteLLM já mede |

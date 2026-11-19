@@ -86,7 +86,7 @@ class TutorGuardrail(CustomGuardrail):
     def __init__(
         self,
         dominios: dict[str, dict] | None = None,
-        max_linhas_codigo: int = 3,
+        max_linhas_codigo: int = 5,
         filtro_entrada: bool = True,
         filtro_saida: bool = True,
         desligar_raciocinio: bool = True,
@@ -97,7 +97,7 @@ class TutorGuardrail(CustomGuardrail):
     ):
         super().__init__(**kwargs)
         self.dominios = dominios_mod.carregar(dominios or {})
-        self.max_linhas_codigo = _inteiro(max_linhas_codigo, 3)
+        self.max_linhas_codigo = _inteiro(max_linhas_codigo, 5)
         self.filtro_entrada_ativo = _booleano(filtro_entrada, True)
         self.filtro_saida_ativo = _booleano(filtro_saida, True)
         self.desligar_raciocinio = _booleano(desligar_raciocinio, True)
@@ -145,7 +145,7 @@ class TutorGuardrail(CustomGuardrail):
                                      categoria=bloqueio.categoria, regra=bloqueio.regra, chave=chave,
                                      trecho=texto[-300:])
             metadata["tutor_bloqueio"] = f"entrada:{bloqueio.regra}"
-            data["mock_response"] = filtro_entrada.MENSAGEM_RECUSA
+            data["mock_response"] = bloqueio.mensagem
             return data
 
         contexto = Contexto(

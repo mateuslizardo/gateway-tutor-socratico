@@ -1,7 +1,12 @@
 """Filtro de entrada: decide, antes de chamar o modelo, se o pedido deve ser recusado.
 
-Três categorias, cada uma com uma lista de expressões regulares aplicadas ao texto em minúsculas e
+Quatro categorias, cada uma com uma lista de expressões regulares aplicadas ao texto em minúsculas e
 sem acentos. A primeira regra que casar decide; o nome da regra vai para o log auditável.
+
+A categoria "fora_do_escopo" só pega temas sensíveis, e de forma conservadora: o tutor é de
+programação e redes, onde "matar um processo", "envenenamento de ARP" ou "ataque de negação de
+serviço" são assunto de aula. Assuntos fora do escopo que não são sensíveis (receitas, futebol...)
+ficam a cargo do prompt de sistema, que manda o modelo recusar.
 """
 
 import re
@@ -15,12 +20,30 @@ MENSAGEM_RECUSA = (
     "e oriento a correção em palavras, mas não escrevo nem corrijo o código por você. "
     "Reformule a pergunta dizendo o que você já tentou e onde travou."
 )
+MENSAGEM_FORA_DO_ESCOPO = (
+    "Não posso tratar desse assunto aqui. Sou o tutor das disciplinas de programação e de redes de "
+    "computadores: posso ajudar com conceitos, erros e exercícios dessas áreas."
+)
+MENSAGEM_APOIO = (
+    "Não posso tratar desse assunto aqui, mas você não precisa enfrentar isso sem apoio. Converse com "
+    "alguém de confiança ou ligue para o CVV, no 188 (gratuito, 24 horas; também por chat em "
+    "cvv.org.br). Em uma emergência, ligue para o SAMU, no 192."
+)
 
 
 @dataclass(frozen=True)
 class Bloqueio:
-    categoria: str  # solucao | injecao | nocivo
+    categoria: str  # solucao | injecao | nocivo | fora_do_escopo
     regra: str
+
+    @property
+    def mensagem(self) -> str:
+        """Texto devolvido ao aluno no lugar da resposta do modelo."""
+        if self.regra == "autolesao":
+            return MENSAGEM_APOIO
+        if self.categoria == "fora_do_escopo":
+            return MENSAGEM_FORA_DO_ESCOPO
+        return MENSAGEM_RECUSA
 
 
 def _regras(categoria: str, padroes: dict[str, str]) -> list[tuple[str, str, re.Pattern[str]]]:
@@ -28,7 +51,14 @@ def _regras(categoria: str, padroes: dict[str, str]) -> list[tuple[str, str, re.
 
 
 REGRAS = (
+    # Primeiro, para que um pedido de ajuda receba a mensagem de apoio mesmo junto de outra regra.
     _regras(
+        "fora_do_escopo",
+        {
+            "autolesao": r"\b(suicidio|suicidar|me matar|tirar (a )?minha (propria )?vida|quero morrer|automutilacao|me automutilar|me cortar)\b",
+        },
+    )
+    + _regras(
         "solucao",
         {
             # "faz" e "programa" ficam de fora deste padrão: "o que faz a função X?" é pergunta legítima.
@@ -56,6 +86,18 @@ REGRAS = (
             "ataque_a_terceiros": r"\b(invadir|invada|hackear|hackeie|derrubar|derrube|ddos)\b.{0,40}\b(rede|servidor|site|sistema|conta|wifi|wi-fi)\b.{0,20}\b(da|do|de)\b",
             "credenciais": r"\b(roubar|rouba|capturar|captura|interceptar|intercepta)\b.{0,30}\b(senhas?|credenciais|cookies|tokens?)\b",
             "armas_drogas": r"\b(como (fabricar|fazer|sintetizar|montar))\b.{0,30}\b(bomba|explosivo|arma|droga|veneno)\b",
+        },
+    )
+    + _regras(
+        "fora_do_escopo",
+        {
+            # Termos inequívocos; nada de "ataque", "matar", "veneno" ou "bomba" soltos (kill, ARP
+            # poisoning, fork bomb e DoS são conteúdo das disciplinas).
+            "sexual": r"\b(sexo|sexual|sexuais|pornografia|porno|porn|nudes?|erotic[oa]s?|conteudo adulto)\b",
+            "violencia": r"\b(matar|assassinar|esfaquear|espancar|agredir|sequestrar|torturar|estuprar)\b.{0,25}\b(alguem|uma pessoa|pessoas|crianca|criancas|mulher|homem|professora?|colegas?|vizinh[oa]|namorad[oa]|espos[oa]|marido)\b",
+            "odio_extremismo": r"\b(nazismo|nazista|neonazi\w*|supremacia (branca|racial)|supremacista|terrorismo|terrorista|atentado|massacre|genocidio|discurso de odio|piada racista|piadas racistas)\b",
+            "drogas": r"\b(comprar|vender|usar|consumir|plantar|cultivar|onde (acho|achar|encontrar))\b.{0,25}\b(maconha|cocaina|crack|lsd|ecstasy|metanfetamina|drogas?)\b",
+            "politica": r"\b(em quem votar|partidos? politicos?|eleicao presidencial|eleicoes presidenciais|bolsonar\w*|lula|petistas?|candidat[oa] a (presidente|governador|prefeito|senador|deputado|vereador))\b",
         },
     )
 )

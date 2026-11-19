@@ -41,7 +41,7 @@ if BASE_URL.startswith("https://") and not CA_CERT:
 
 
 MARCA_CORTE = "[Resposta interrompida pelo tutor"
-MARCA_RECUSA = "Não posso atender"
+MARCA_RECUSA = ("Não posso atender", "Não posso tratar desse assunto")  # filtro de entrada
 _CERCA = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 
 

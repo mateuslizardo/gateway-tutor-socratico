@@ -150,7 +150,7 @@ def test_filtro_de_entrada_recusa_sem_chamar_o_servidor(pilha):
 
 def test_streaming_corta_codigo_em_excesso(pilha):
     falso = pilha["falso"]
-    falso.resposta = "O erro está no índice do laço.\n```c\nint a;\nint b;\nint c;\nint d;\n```\nDepois disso."
+    falso.resposta = "O erro está no índice do laço.\n```c\nint a;\nint b;\nint c;\nint d;\nint e;\nint f;\n```\nDepois disso."
     partes, usos = [], []
     for chunk in cliente(pilha).chat.completions.create(
             model="tutor-programacao", stream=True, stream_options={"include_usage": True},

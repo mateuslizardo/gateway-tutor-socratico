@@ -30,7 +30,7 @@ guardrails:
         tutor-programacao: {nome: programacao, temperature: 0.2, max_tokens: 1024}
         tutor-redes: {nome: redes, temperature: 0.3, max_tokens: 1024}
       # Valores do .env (TUTOR_*), como em config.yaml; sem a variável vale o padrão.
-      max_linhas_codigo: os.environ/TUTOR_MAX_LINHAS        # 3
+      max_linhas_codigo: os.environ/TUTOR_MAX_LINHAS        # padrão 5
       filtro_entrada: os.environ/TUTOR_FILTRO_ENTRADA       # true
       filtro_saida: os.environ/TUTOR_FILTRO_SAIDA           # true
       desligar_raciocinio: os.environ/TUTOR_SEM_RACIOCINIO  # true

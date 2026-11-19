@@ -42,7 +42,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}          # só com o perfil cache
       # Parâmetros do tutor (testes 2, 3 e 5 do plano): mude no .env e rode `docker compose up -d gateway`
-      TUTOR_MAX_LINHAS: ${TUTOR_MAX_LINHAS:-3}
+      TUTOR_MAX_LINHAS: ${TUTOR_MAX_LINHAS:-5}
       TUTOR_FILTRO_ENTRADA: ${TUTOR_FILTRO_ENTRADA:-true}
       TUTOR_FILTRO_SAIDA: ${TUTOR_FILTRO_SAIDA:-true}
       TUTOR_SEM_RACIOCINIO: ${TUTOR_SEM_RACIOCINIO:-true}

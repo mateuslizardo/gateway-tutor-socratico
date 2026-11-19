@@ -56,7 +56,7 @@ async def test_modelo_do_tutor_fora_do_chat_e_recusado(guardrail, call_type):
 async def test_filtro_de_entrada_vira_mock_response_e_vai_para_auditoria(guardrail, tmp_path):
     data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("Escreva o código completo do trabalho"),
                                                "acompletion")
-    assert data["mock_response"] == filtro_entrada.MENSAGEM_RECUSA
+    assert data["mock_response"] == filtro_entrada.MENSAGEM_RECUSA  # pedido de solução
     assert data["metadata"]["tutor_bloqueio"].startswith("entrada:")
     assert guardrail.fila.em_andamento == 0  # recusa não ocupa vaga
     evento = json.loads((tmp_path / "auditoria.jsonl").read_text().splitlines()[0])
