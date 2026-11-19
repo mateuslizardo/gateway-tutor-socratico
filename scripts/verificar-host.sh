@@ -41,6 +41,14 @@ if [ -f .env ]; then
 fi
 [ -f nginx/certs/fullchain.pem ] && [ -f nginx/certs/privkey.pem ] && ok "certificado do tutor presente" || warn "sem certificado em nginx/certs (rode scripts/gerar-certificado.sh; o nginx não sobe sem ele)"
 
+echo "== Banco"
+if docker volume inspect tutor_pg-data >/dev/null 2>&1; then
+  warn "o volume tutor_pg-data já existe: o Postgres guardou a senha da PRIMEIRA subida e ignora mudanças em POSTGRES_PASSWORD."
+  warn "se o gateway der 'password authentication failed for user \"litellm\"', veja \"Problemas comuns\" no README"
+else
+  ok "banco novo: será criado com o POSTGRES_PASSWORD do .env"
+fi
+
 echo "== Portas"
 for PAR in "WEB_PORT:${WEB_PORT:-8445}" "API_PORT:${API_PORT:-8444}" "GATEWAY_LOCAL_PORT:${GATEWAY_LOCAL_PORT:-4100}"; do
   NOME=${PAR%%:*}; PORTA=${PAR##*:}

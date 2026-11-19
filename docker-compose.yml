@@ -49,7 +49,8 @@ services:
       TUTOR_FILA_VAGAS: ${TUTOR_FILA_VAGAS:-4}
       TUTOR_FILA_POLITICA: ${TUTOR_FILA_POLITICA:-fifo}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
-      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@postgres:5432/litellm
+      # tutor-db (nome do contêiner), não "postgres": o servidor do laboratório também tem um serviço postgres
+      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@tutor-db:5432/litellm
       STORE_MODEL_IN_DB: "False"
       LLM_BASE_URL: ${LLM_BASE_URL}         # servidor do laboratório
       LLM_API_KEY: ${LLM_API_KEY}           # chave do administrador, sem limite por minuto

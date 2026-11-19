@@ -138,6 +138,29 @@ Métricas e log auditável ficam no volume `tutor-dados` do gateway (`/dados/met
 docker compose cp gateway:/dados/metricas.csv dados/
 ```
 
+## Problemas comuns
+
+**`password authentication failed for user "litellm"` no log do gateway.** O volume do banco
+(`tutor_pg-data`) foi criado com outra senha: o Postgres só lê `POSTGRES_PASSWORD` na primeira subida.
+Acontece quando o `.env` é recriado ou o `gerar-segredos.sh` gera senhas novas depois de uma subida.
+Para alinhar a senha do banco com a do `.env` sem perder nada (o acesso local dentro do contêiner não
+pede senha):
+
+```bash
+source scripts/_env.sh; carregar_env
+docker compose exec -T postgres psql -U litellm -d litellm -c "ALTER USER litellm PASSWORD '$POSTGRES_PASSWORD'"
+docker compose restart gateway
+```
+
+Se ainda não há chaves que importem, também dá para recomeçar o banco do zero (apaga as chaves
+criadas): `docker compose down && docker volume rm tutor_pg-data && docker compose up -d postgres gateway`.
+
+**`FileNotFoundError` em `create_ssl_context` no log do gateway.** `LLM_CA_CERT` aponta para um
+arquivo que não está em `nginx/certs/`. Copie o certificado ou comente a variável.
+
+**`Failed to connect to 127.0.0.1 port 4100` nos scripts de chave.** O gateway não está no ar ou ainda
+está aplicando as migrações do banco: `docker compose ps gateway` e `docker compose logs --tail 80 gateway`.
+
 ## Testes do plano de trabalho
 
 Os parâmetros que os testes variam ficam no `.env` (`TUTOR_FILTRO_ENTRADA`, `TUTOR_FILTRO_SAIDA`,
