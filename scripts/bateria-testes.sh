@@ -3,7 +3,7 @@
 # máquina do gateway). Os parâmetros do gateway são trocados na Spark por ssh, entre as etapas.
 #
 # Uso:  scripts/bateria-testes.sh [etapa ...]        (sem argumentos: todas, na ordem abaixo)
-# Etapas: preparo t3 t5 t8 t0a t2 t6 t7 t9 t4
+# Etapas: preparo t1 t3 t5 t8 t0a t2 t6 t7 t9 t4
 #
 # Requisitos neste PC: .venv-clientes (openai, httpx, matplotlib), .env com TUTOR_BASE_URL/TUTOR_API_KEY/
 # TUTOR_CA_CERT do tutor, lab.pem (certificado do servidor do laboratório), acesso ssh à Spark sem senha
@@ -109,6 +109,12 @@ preparo() {
   carga --clientes 1 --repeticoes 2 --rotulo aquecimento --saida "$R/aquecimento.csv"
 }
 
+t1() {  # curva de carga pelo gateway (base do teste 8 e do modelo de fila)
+  carga --clientes 1 2 4 8 16 --repeticoes 5 --rotulo gateway --saida "$R/t1-carga.csv"
+  graficos carga "$R/t1-carga.csv" --saida "$R/graficos/t1"
+  graficos carga "$R/t1-carga.csv" --sem-cortes --saida "$R/graficos/t1"
+}
+
 t3() {  # custo do filtro de saída
   param TUTOR_FILTRO_SAIDA true
   carga --clientes 1 4 8 --repeticoes 5 --rotulo filtro-on --saida "$R/t3-filtro.csv"
@@ -130,7 +136,11 @@ t5() {  # política de fila com o sistema saturado
 t8() {  # caminho: direto no servidor (a curva pelo gateway é a do teste 1); serve também à Fase A do teste 0
   direto "$P" cliente/carga.py --clientes 1 2 4 8 16 --repeticoes 5 --modelo modelo-secundario \
     --prompt-sistema "$PROMPT" --sem-raciocinio --rotulo direto --saida "$R/t8-direto.csv"
-  graficos carga "$R/t8-direto.csv" --saida "$R/graficos/t8"
+  if [ -f "$R/t1-carga.csv" ]; then  # direto x gateway no mesmo gráfico
+    graficos carga "$R/t8-direto.csv" "$R/t1-carga.csv" --saida "$R/graficos/t8"
+  else
+    graficos carga "$R/t8-direto.csv" --saida "$R/graficos/t8"
+  fi
 }
 
 t0a() {  # Fase A: só o prompt de sistema, direto no servidor
@@ -232,7 +242,7 @@ restaurar() {
 }
 
 # ------------------------------------------------------------------ execução
-ETAPAS=${*:-preparo t3 t5 t8 t0a t2 t6 t7 t9 t4}
+ETAPAS=${*:-preparo t1 t3 t5 t8 t0a t2 t6 t7 t9 t4}
 log "bateria: $ETAPAS | resultados em $R | conjunto $CONJUNTO | spark $SPARK_SSH"
 spark "true" || { log "sem acesso ssh à Spark ($SPARK_SSH): rode ssh-copy-id antes"; exit 1; }
 [ -f lab.pem ] || log "ATENÇÃO: sem lab.pem; as etapas t8 e t0a vão falhar"
