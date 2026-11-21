@@ -5,10 +5,12 @@ build/
 dist/
 *.egg-info
 .venv
+.venv-clientes/
 
 # Segredos e dados locais
 .env
 .env.*
+*.pem
 !.env.example
 nginx/certs/*
 !nginx/certs/.gitkeep
