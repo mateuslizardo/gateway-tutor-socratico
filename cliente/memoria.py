@@ -20,6 +20,7 @@ Código de saída: o do comando, ou 3 se a trava parou o teste.
 
 import argparse
 import csv
+import os
 import shlex
 import signal
 import subprocess
@@ -114,7 +115,7 @@ def main():
         monitor.terminate()
         sys.exit("memoria: menos de 4 GiB de folga sobre o limite já no início; teste não iniciado")
 
-    filho = subprocess.Popen(comando)
+    filho = subprocess.Popen(comando, start_new_session=True)  # grupo próprio: a trava para tudo
     codigo = None
     while codigo is None:
         time.sleep(1)
@@ -126,11 +127,11 @@ def main():
             registrar({"quando": round(time.time(), 3)}, estado["motivo"])
         if estado["motivo"]:
             print(f"memoria: {estado['motivo']}; parando o teste", flush=True)
-            filho.send_signal(signal.SIGTERM)
+            os.killpg(filho.pid, signal.SIGTERM)
             try:
                 filho.wait(20)
             except subprocess.TimeoutExpired:
-                filho.kill()
+                os.killpg(filho.pid, signal.SIGKILL)
                 filho.wait()
             codigo = 3
     time.sleep(args.intervalo * 2)  # algumas amostras depois do fim da carga

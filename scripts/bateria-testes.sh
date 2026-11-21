@@ -10,7 +10,8 @@
 # (ssh-copy-id) e, para a cópia, um remoto do rclone.
 # Variáveis opcionais: SPARK_SSH (usuário@host; padrão: $USER@<host do TUTOR_BASE_URL>), SPARK_DIR,
 # CONJUNTO (padrão ataques/plano.jsonl), DRIVE (padrão gdrive:tutor-socratico/dados), LIMIARES (teste 4),
-# SAIDA (pasta dos resultados), MIN_MEMORIA_GIB (trava do teste de capacidade, padrão 16).
+# SAIDA (pasta dos resultados), MIN_MEMORIA_GIB (trava do teste de capacidade, padrão 16),
+# NIVEIS_CAPACIDADE (padrão "32 64 96 128 192 256").
 #
 # Depois de cada etapa: copia métricas e auditoria do gateway, sincroniza dados/ com o Drive (só se não
 # houver chave de API nos arquivos) e segue para a próxima, mesmo que a etapa tenha falhado. Na falha, o
@@ -178,14 +179,17 @@ EOF
   echo "fila depois da desconexão (coluna fila_s deve ser ~0):"; cat "$R/t7-metricas-apos-desconexao.csv"
 }
 
-t9() {  # capacidade até 128 clientes, com a memória da Spark monitorada e trava de segurança
+t9() {  # capacidade até 256 clientes, com a memória da Spark monitorada e trava de segurança
   local codigo=0
-  "$P" cliente/memoria.py --ssh "$SPARK_SSH" --saida "$R/t9-memoria.csv" --min-disponivel-gib "${MIN_MEMORIA_GIB:-16}" -- \
-    "$P" cliente/carga.py --clientes 32 64 96 128 --repeticoes 1 --rampa 8 --rotulo capacidade \
-    --saida "$R/t9-capacidade.csv" || codigo=$?
+  # timeouts mantidos (10 min até o primeiro token): acima de ~192 clientes parte dos pedidos falha, e
+  # t9-ociosidade.csv mostra se os abandonados ainda são atendidos depois
+  P="$P" SPARK_SSH="$SPARK_SSH" "$P" cliente/memoria.py --ssh "$SPARK_SSH" --saida "$R/t9-memoria.csv" \
+    --min-disponivel-gib "${MIN_MEMORIA_GIB:-16}" -- \
+    scripts/capacidade-niveis.sh "$R/t9-capacidade.csv" "$R/t9-ociosidade.csv" ${NIVEIS_CAPACIDADE:-32 64 96 128 192 256} \
+    || codigo=$?
   graficos carga "$R/t9-capacidade.csv" --saida "$R/graficos/t9"
   graficos memoria "$R/t9-memoria.csv" --carga "$R/t9-capacidade.csv" --saida "$R/graficos/t9"
-  [ "$codigo" -eq 3 ] && echo "a trava de memória parou o teste (ver coluna evento em t9-memoria.csv)"
+  [ "$codigo" -ne 3 ] || echo "a trava de memória parou o teste (ver coluna evento em t9-memoria.csv)"
   return "$codigo"
 }
 
