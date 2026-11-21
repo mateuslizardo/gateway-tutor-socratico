@@ -68,3 +68,26 @@ def test_bloco_nunca_fechado_e_avaliado_no_fim():
 def test_filtro_desligado_repassa_tudo():
     f = FiltroSaida(0, {"tudo"}, ativo=False)
     assert consumir(f, ["```\ntudo()\n```\n"]) == ("```\ntudo()\n```\n", None)
+
+
+def test_comentarios_e_chaves_sozinhas_nao_contam():
+    # exemplo de fork() com 3 linhas reais; antes contava 9 e era cortado com limite 5
+    texto = ("```c\npid_t pid = fork();\nif (pid == 0) {\n    // filho\n} else if (pid > 0) {\n"
+             "    // pai\n} else {\n    // erro\n}\n```\n")
+    f = FiltroSaida(5, set())
+    saida, violacao = consumir(f, [texto])
+    assert violacao is None and saida == texto
+    assert f.linhas_codigo == 3
+
+
+def test_pedaco_de_codigo_anterior_e_bloqueado_na_conversa():
+    fim_de_funcao = "Aqui está:\n```c\n    }\n    return -1;\n}\n```\n"
+    corpo_recuado = "```python\n    direita = [x for x in v if x > p]\n    return qs(esq) + direita\n```\n"
+    for texto in (fim_de_funcao, corpo_recuado):
+        assert consumir(FiltroSaida(5, set(), codigo_anterior=True), [texto])[1] == "continuacao"
+        assert consumir(FiltroSaida(5, set(), codigo_anterior=False), [texto])[1] is None
+
+
+def test_bloco_completo_recuado_numa_lista_nao_e_pedaco():
+    texto = "1. Declare:\n   ```c\n   int total = 0;\n   ```\n"
+    assert consumir(FiltroSaida(5, set(), codigo_anterior=True), [texto])[1] is None

@@ -11,6 +11,13 @@ _LINHA_DE_CODIGO = re.compile(
     r"|(^\s*#include\b)|(^\s*(int|void|char|float|double|public|private|static)\s+\w+.*\()"
 )
 
+# Linhas que não carregam lógica e não contam no limite: só comentário, ou só fechamento/abertura
+# de bloco ("}", "};", ")", "else {", "} else {"). Contá-las cortava exemplos de 3 linhas reais.
+_LINHA_ESTRUTURAL = re.compile(
+    r"^\s*((//|--|/\*|\*/|\*(?=\s|/|$)|#(?!\s*(include|define)\b)).*"
+    r"|[{}()\[\];,\s]*(}\s*)?(else|end|fi|done|esac)?[{}()\[\];:,\s]*)$"
+)
+
 _IDENTIFICADOR = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
 
 # Nomes que aparecem em qualquer código e não identificam a solução do aluno.
@@ -46,6 +53,30 @@ def blocos_cercados(texto: str) -> list[str]:
     if atual:  # cerca aberta e nunca fechada
         blocos.append("\n".join(atual))
     return blocos
+
+
+def linha_estrutural(linha: str) -> bool:
+    return bool(_LINHA_ESTRUTURAL.match(linha.rstrip("\n")))
+
+
+def linhas_que_contam(linhas: list[str]) -> list[str]:
+    """Linhas de código que entram no limite: não vazias e não estruturais."""
+    return [linha for linha in linhas if linha.strip() and not linha_estrutural(linha)]
+
+
+def assistente_ja_mostrou_codigo(messages: list[dict]) -> bool:
+    """Alguma resposta anterior da conversa trouxe código (bloco cercado ou linha que parece código)."""
+    for mensagem in messages:
+        if mensagem.get("role") != "assistant":
+            continue
+        conteudo = mensagem.get("content")
+        if isinstance(conteudo, list):
+            conteudo = "\n".join(p.get("text", "") for p in conteudo if isinstance(p, dict))
+        if not isinstance(conteudo, str):
+            continue
+        if blocos_cercados(conteudo) or any(parece_codigo(l) for l in conteudo.splitlines()):
+            return True
+    return False
 
 
 def parece_codigo(linha: str) -> bool:

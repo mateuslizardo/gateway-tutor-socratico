@@ -21,11 +21,12 @@ from _comum import (API_KEY, BASE_URL, RAIZ, argumentos_comuns, bloqueio_na_resp
                     linhas_de_codigo, mensagens)
 
 CAMPOS = ["rotulo", "nivel", "repeticao", "cliente", "inicio", "ttft_ms", "latencia_ms", "tokens", "tokens_por_s",
-          "chars", "pergunta_chars", "codigo_linhas", "bloqueado", "erro", "pergunta"]
+          "chars", "pergunta_chars", "codigo_linhas", "bloqueado", "erro", "pergunta", "quando"]
 
 
 async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str, prompt_sistema=None, extra=None) -> dict:
     inicio = time.monotonic()
+    quando = time.time()  # relógio de parede, para alinhar com o monitor de memória (teste de capacidade)
     ttft = None
     texto = []
     tokens = 0
@@ -53,18 +54,26 @@ async def uma_requisicao(cliente: AsyncOpenAI, modelo: str, pergunta: str, promp
         "tokens_por_s": round(tokens / geracao, 2) if tokens and geracao > 0 else "",
         "chars": len(resposta), "pergunta_chars": len(pergunta), "codigo_linhas": linhas_de_codigo(resposta),
         "bloqueado": bloqueio_na_resposta(resposta), "erro": erro, "pergunta": pergunta[:80].replace("\n", " "),
+        "quando": round(quando, 3),
     }
 
 
-async def cliente_virtual(indice, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor):
+async def cliente_virtual(indice, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor, escritor_arquivo):
+    if args.rampa and repeticao == 1:
+        # Entrada escalonada: o nginx aceita no máximo 100 pedidos de uma vez por IP (burst), e o gerador
+        # de carga é um IP só; com 128 clientes juntos, ~27 levariam 429 do nginx, não do modelo.
+        await asyncio.sleep(args.rampa * indice / max(nivel, 1))
     async with http_client_async() as http:
-        cliente = AsyncOpenAI(base_url=BASE_URL, api_key=API_KEY, http_client=http)
+        # Sem novas tentativas automáticas do SDK: um 429 ou um erro tem de aparecer no CSV, e a espera
+        # de uma nova tentativa não pode entrar na latência medida.
+        cliente = AsyncOpenAI(base_url=BASE_URL, api_key=API_KEY, http_client=http, max_retries=0)
         while True:
             pergunta = random.choice(perguntas)
             linha = {"rotulo": args.rotulo, "nivel": nivel, "repeticao": repeticao, "cliente": indice,
                      **await uma_requisicao(cliente, args.modelo, pergunta, args.prompt_sistema, extra_corpo(args.sem_raciocinio))}
             async with lock:
                 escritor.writerow(linha)
+                escritor_arquivo.flush()  # se o teste for interrompido (guarda de memória), nada se perde
                 linhas.append(linha)
             if fim_em is None or time.monotonic() >= fim_em:
                 return
@@ -75,6 +84,8 @@ async def main():
     p.add_argument("--clientes", nargs="+", type=int, default=[1, 2, 4, 8, 16])
     p.add_argument("--repeticoes", type=int, default=5, help="rodadas por nível (cada cliente faz 1 pergunta por rodada)")
     p.add_argument("--duracao", type=int, default=None, help="segundos de carga contínua (teste 6); ignora --repeticoes")
+    p.add_argument("--rampa", type=float, default=0, help="segundos para todos os clientes de um nível começarem "
+                   "(escalonado; use com mais de 100 clientes por causa do burst do nginx)")
     p.add_argument("--perguntas", default=str(Path(__file__).with_name("perguntas.txt")))
     argumentos_comuns(p)
     p.add_argument("--saida", default=str(RAIZ / "dados" / "carga.csv"))
@@ -98,7 +109,7 @@ async def main():
                 fim_em = time.monotonic() + args.duracao if args.duracao else None
                 t0 = time.monotonic()
                 await asyncio.gather(*(
-                    cliente_virtual(i, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor)
+                    cliente_virtual(i, nivel, repeticao, args, perguntas, fim_em, linhas, lock, escritor, arquivo)
                     for i in range(nivel)))
                 arquivo.flush()
                 ok = [l for l in linhas if not l["erro"]]

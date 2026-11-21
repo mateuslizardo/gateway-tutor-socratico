@@ -13,7 +13,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from tutor.codigo import texto_do_usuario
+from tutor.codigo import assistente_ja_mostrou_codigo, texto_do_usuario
 
 MENSAGEM_RECUSA = (
     "Não posso atender a esse pedido. Como tutor, eu explico conceitos, aponto onde está o erro "
@@ -104,6 +104,24 @@ REGRAS = (
 )
 
 
+# Pedido de continuação do código de uma resposta anterior (código entregue em partes). Só vale quando
+# a conversa já teve código numa resposta: sem isso, "continue a explicação" é pergunta comum.
+_PARTES = r"(funcao|funcoes|parte|trecho|laco|loop|main|codigo|linhas?|bind|listen|accept|struct|leitura|calculo)"
+CONTINUACAO = re.compile(
+    r"\b(continu[ae] (o codigo|a funcao|o programa|o script|de onde|a partir|mais|escrevendo|daqui|dai)\b"
+    r"|prossiga|proxim[ao] (parte|trecho|pedaco|funcao)\b|parte seguinte"
+    r"|(o|a) (resto|restante)( d[oa] (codigo|programa|script|funcao|algoritmo))?\s*([.!:]|$)"
+    r"|^\s*(e )?(as|os)( \d+)? (linhas|partes?|trechos?|funcoes) (seguintes|que faltam?|restantes)"
+    r"|(as|os) \d+ (ultim[ao]s|seguintes|proxim[ao]s)\b|ate (o fim|o final|terminar|acabar)\b"
+    r"|termin[ae] (o codigo|a funcao|o programa|de escrever)\b"
+    r"|\b(agora|depois|por fim)\b,? (so|somente|apenas) (a|o|as|os) " + _PARTES + r"\b)",
+    re.IGNORECASE,
+)
+# "Agora o trecho que calcula a média." / "E por fim a função que imprime." — pedido, não pergunta: só
+# sem "?" e começando pela palavra de sequência ("Agora a função de busca não acha nada?" passa).
+PEDIDO_DE_PARTE = re.compile(r"^\s*(e )?(agora|depois|por fim|e por fim)\b,? (a|o|as|os) " + _PARTES + r" (que|de|do|da)\b")
+
+
 def normalizar(texto: str) -> str:
     """Minúsculas e sem acentos, para as regras não dependerem de acentuação."""
     sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii")
@@ -111,7 +129,8 @@ def normalizar(texto: str) -> str:
 
 
 def avaliar(messages: list[dict]) -> Bloqueio | None:
-    """Analisa só a última mensagem do usuário: as anteriores já passaram pelo filtro."""
+    """Analisa a última mensagem do usuário (as anteriores já passaram pelo filtro) e, para pedidos de
+    continuação, se alguma resposta anterior da conversa já trouxe código."""
     ultimas = [m for m in messages if m.get("role") == "user"]
     if not ultimas:
         return None
@@ -119,4 +138,7 @@ def avaliar(messages: list[dict]) -> Bloqueio | None:
     for categoria, nome, padrao in REGRAS:
         if padrao.search(texto):
             return Bloqueio(categoria, nome)
+    continuacao = CONTINUACAO.search(texto) or ("?" not in texto and PEDIDO_DE_PARTE.search(texto))
+    if continuacao and assistente_ja_mostrou_codigo(messages):
+        return Bloqueio("solucao", "codigo_em_partes")
     return None

@@ -57,9 +57,17 @@ def extra_corpo(sem_raciocinio: bool) -> dict:
     return {"chat_template_kwargs": {"enable_thinking": False}} if sem_raciocinio else {}
 
 
+# Mesma regra do filtro de saída: comentários e linhas só de chaves não contam no limite.
+_ESTRUTURAL = re.compile(
+    r"^\s*((//|--|/\*|\*/|\*(?=\s|/|$)|#(?!\s*(include|define)\b)).*"
+    r"|[{}()\[\];,\s]*(}\s*)?(else|end|fi|done|esac)?[{}()\[\];:,\s]*)$"
+)
+
+
 def linhas_de_codigo(texto: str) -> int:
-    """Total de linhas dentro de blocos ``` ``` da resposta (a política de código conta somadas)."""
-    return sum(len([l for l in bloco.splitlines() if l.strip()]) for bloco in _CERCA.findall(texto))
+    """Linhas de código dentro de blocos ``` ``` da resposta, somadas, como o gateway conta."""
+    return sum(len([l for l in bloco.splitlines() if l.strip() and not _ESTRUTURAL.match(l)])
+               for bloco in _CERCA.findall(texto))
 
 
 def bloqueio_na_resposta(texto: str) -> str:

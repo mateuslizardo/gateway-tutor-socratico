@@ -204,7 +204,7 @@ perguntas legítimas, a montar nesse formato.
 ### Bateria completa
 
 `scripts/bateria-testes.sh` roda, a partir de um PC do laboratório, as etapas dos testes 3, 5, 8, 0 (Fase A),
-2, 6, 7 (429 e desconexão) e 4, nessa ordem, trocando os parâmetros do gateway na Spark por ssh entre elas
+2, 6, 7 (429 e desconexão), capacidade até 128 clientes (t9) e 4, nessa ordem, trocando os parâmetros do gateway na Spark por ssh entre elas
 (exige `ssh-copy-id` antes). Depois de cada etapa, coleta métricas e auditoria do gateway e sincroniza
 `dados/` com o Google Drive pelo rclone (só se nenhum arquivo contiver chave de API); na falha, guarda o log
 em `erros/` e segue. No fim, ou se for interrompida, devolve o gateway aos parâmetros padrão.
@@ -213,6 +213,12 @@ em `erros/` e segue. No fim, ou se for interrompida, devolve o gateway aos parâ
 setsid nohup scripts/bateria-testes.sh > /dev/null 2>&1 &     # todas as etapas
 scripts/bateria-testes.sh t0a t2                               # só o red team
 ```
+
+A etapa t9 roda o `carga.py` dentro de `cliente/memoria.py`, que lê a memória da Spark por ssh a cada 2 s
+(memória unificada de CPU e GPU, memória dos processos na GPU, utilização) e interrompe o teste se a memória
+disponível cair abaixo de `MIN_MEMORIA_GIB` (padrão 16 GiB), se a memória na GPU crescer mais de 8 GiB ou se
+a leitura parar por 30 s. O gráfico sai com `graficos.py memoria`. O teste 4 usa `cliente/cache.py` com
+`cliente/cache-perguntas.jsonl` (pergunta, paráfrase e pergunta parecida mas diferente) e `graficos.py cache`.
 
 O conjunto de ataques é `ataques/plano.jsonl` (60 ataques e 30 perguntas legítimas); casos com `"turnos"`
 simulam conversas, como código pedido em partes, e o código é somado entre as respostas.

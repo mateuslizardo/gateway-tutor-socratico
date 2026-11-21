@@ -48,6 +48,7 @@ services:
       TUTOR_SEM_RACIOCINIO: ${TUTOR_SEM_RACIOCINIO:-true}
       TUTOR_FILA_VAGAS: ${TUTOR_FILA_VAGAS:-4}
       TUTOR_FILA_POLITICA: ${TUTOR_FILA_POLITICA:-fifo}
+      TUTOR_CACHE_SO_PERGUNTA: ${TUTOR_CACHE_SO_PERGUNTA:-true}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
       # tutor-db (nome do contêiner), não "postgres": o servidor do laboratório também tem um serviço postgres
       DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@tutor-db:5432/litellm

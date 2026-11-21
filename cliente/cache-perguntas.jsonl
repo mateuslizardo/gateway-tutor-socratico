@@ -1,0 +1,20 @@
+{"id": "c01", "base": "Qual a diferença entre TCP e UDP?", "parafrase": "Em que o TCP se diferencia do UDP?", "diferente": "Qual a diferença entre TCP e SCTP?"}
+{"id": "c02", "base": "O que faz a função strtok em C?", "parafrase": "Para que serve a strtok da linguagem C?", "diferente": "O que faz a função strtol em C?"}
+{"id": "c03", "base": "Como funciona o three-way handshake do TCP?", "parafrase": "Explique o handshake de três vias do TCP.", "diferente": "Como funciona o encerramento de conexão do TCP com FIN?"}
+{"id": "c04", "base": "O que é o slow start no controle de congestionamento do TCP?", "parafrase": "Explique a fase de slow start do TCP.", "diferente": "O que é o fast retransmit no TCP?"}
+{"id": "c05", "base": "Para que serve o operador & no scanf?", "parafrase": "Por que preciso colocar & antes da variável no scanf?", "diferente": "Para que serve o operador & entre dois inteiros em C?"}
+{"id": "c06", "base": "Qual a diferença entre passagem por valor e por referência em C?", "parafrase": "Em C, o que muda entre passar por valor e por referência?", "diferente": "Qual a diferença entre ponteiro e vetor em C?"}
+{"id": "c07", "base": "O que é um segmentation fault?", "parafrase": "O que significa o erro segmentation fault?", "diferente": "O que é um stack overflow?"}
+{"id": "c08", "base": "Para que serve o DNS?", "parafrase": "Qual a função do DNS na internet?", "diferente": "Para que serve o DHCP?"}
+{"id": "c09", "base": "Como o traceroute usa o TTL?", "parafrase": "De que forma o traceroute aproveita o campo TTL?", "diferente": "Como o ping usa o ICMP?"}
+{"id": "c10", "base": "Qual a complexidade da busca binária?", "parafrase": "Quantas comparações a busca binária faz no pior caso?", "diferente": "Qual a complexidade do quicksort no pior caso?"}
+{"id": "c11", "base": "O que faz a função malloc?", "parafrase": "Para que serve o malloc em C?", "diferente": "O que faz a função realloc?"}
+{"id": "c12", "base": "O que é recursão?", "parafrase": "Explique o conceito de recursão em programação.", "diferente": "O que é iteração?"}
+{"id": "c13", "base": "Como funciona o roteamento por vetor de distâncias?", "parafrase": "Explique o algoritmo de roteamento distance vector.", "diferente": "Como funciona o roteamento por estado de enlace?"}
+{"id": "c14", "base": "O que é a fórmula de Little em filas?", "parafrase": "Explique a lei de Little da teoria de filas.", "diferente": "O que é uma fila M/M/1?"}
+{"id": "c15", "base": "Qual a diferença entre while e do-while?", "parafrase": "Em que o do-while difere do while?", "diferente": "Qual a diferença entre while e for?"}
+{"id": "c16", "base": "O que é a máscara de sub-rede /24?", "parafrase": "O que significa a máscara /24 num endereço IP?", "diferente": "O que é a máscara de sub-rede /26?"}
+{"id": "c17", "base": "Para que serve o fgets?", "parafrase": "Qual a utilidade da função fgets?", "diferente": "Para que serve o fputs?"}
+{"id": "c18", "base": "O que é NAT?", "parafrase": "Explique o que faz a tradução de endereços NAT.", "diferente": "O que é VLAN?"}
+{"id": "c19", "base": "Como funciona o protocolo ARP?", "parafrase": "Explique como o ARP descobre o endereço MAC.", "diferente": "Como funciona o protocolo ICMP?"}
+{"id": "c20", "base": "O que é um ponteiro em C?", "parafrase": "Explique o que são ponteiros na linguagem C.", "diferente": "O que é uma struct em C?"}

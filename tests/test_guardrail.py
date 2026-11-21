@@ -71,6 +71,25 @@ async def test_pergunta_com_arquivo_nao_usa_cache(guardrail):
     assert data["cache"] == {"no-cache": True, "no-store": True}
 
 
+async def test_conversa_com_respostas_anteriores_nao_usa_cache(guardrail):
+    data = {"model": "tutor-programacao", "messages": [
+        {"role": "user", "content": "O que é TCP?"}, {"role": "assistant", "content": "Um protocolo."},
+        {"role": "user", "content": "E o UDP?"}]}
+    data = await guardrail.async_pre_call_hook(CHAVE, None, data, "acompletion")
+    assert data["cache"] == {"no-cache": True, "no-store": True}
+    guardrail._encerrar(guardrail._contexto(data))
+
+
+def test_cache_semantico_compara_so_a_ultima_pergunta():
+    from litellm.caching.redis_semantic_cache import RedisSemanticCache
+
+    from tutor import cache_semantico
+    assert cache_semantico.instalar()
+    mensagens = [{"role": "system", "content": "prompt longo do tutor " * 50},
+                 {"role": "user", "content": [{"type": "text", "text": "Qual a diferença entre TCP e UDP?"}]}]
+    assert RedisSemanticCache._get_prompt_from_kwargs(messages=mensagens) == "Qual a diferença entre TCP e UDP?"
+
+
 async def test_resposta_sem_streaming_e_filtrada_e_libera_a_fila(guardrail):
     data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("Mostre a soma.\n```python\ndef calcular_media(notas): pass\n```"), "acompletion")
     resposta = ModelResponse(choices=[Choices(message=Message(

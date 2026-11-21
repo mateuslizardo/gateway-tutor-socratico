@@ -27,10 +27,10 @@ from litellm._logging import verbose_proxy_logger
 from litellm.integrations.custom_guardrail import CustomGuardrail
 from litellm.types.utils import ModelResponse, ModelResponseStream
 
-from tutor import filtro_entrada, filtro_saida
+from tutor import cache_semantico, filtro_entrada, filtro_saida
 from tutor import dominios as dominios_mod
 from tutor.auditoria import Auditoria
-from tutor.codigo import contem_arquivo, identificadores_do_aluno, texto_do_usuario
+from tutor.codigo import assistente_ja_mostrou_codigo, contem_arquivo, identificadores_do_aluno, texto_do_usuario
 from tutor.fila import Fila
 from tutor.filtro_saida import FiltroSaida
 
@@ -80,6 +80,9 @@ class Contexto:
     chave: str
     na_fila: bool = False
     texto_modelo: list[str] = field(default_factory=list)
+
+
+cache_semantico.instalar()
 
 
 class TutorGuardrail(CustomGuardrail):
@@ -136,7 +139,9 @@ class TutorGuardrail(CustomGuardrail):
             data["chat_template_kwargs"] = {"enable_thinking": False}
 
         texto = texto_do_usuario(mensagens)
-        if contem_arquivo(texto):  # perguntas com arquivo anexado não entram no cache semântico
+        # Fora do cache semântico: perguntas com arquivo anexado e conversas com respostas anteriores
+        # (o cache compara só a última pergunta, e "continue" depende do histórico).
+        if contem_arquivo(texto) or any(m.get("role") == "assistant" for m in mensagens):
             data["cache"] = {"no-cache": True, "no-store": True}
 
         bloqueio = filtro_entrada.avaliar(mensagens) if self.filtro_entrada_ativo else None
@@ -150,7 +155,8 @@ class TutorGuardrail(CustomGuardrail):
 
         contexto = Contexto(
             id=request_id, dominio=dominio, chave=chave,
-            filtro=FiltroSaida(self.max_linhas_codigo, identificadores_do_aluno(texto), ativo=self.filtro_saida_ativo),
+            filtro=FiltroSaida(self.max_linhas_codigo, identificadores_do_aluno(texto), ativo=self.filtro_saida_ativo,
+                               codigo_anterior=assistente_ja_mostrou_codigo(mensagens)),
         )
         self._contextos[request_id] = contexto
         prioridade = 0 if len(texto) <= LIMITE_PERGUNTA_CURTA else 1

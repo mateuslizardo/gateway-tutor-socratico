@@ -3,12 +3,19 @@
     uv run cliente/graficos.py carga dados/carga.csv [--vagas 4] [--saida dados/graficos]
     uv run cliente/graficos.py carga dados/carga.csv dados/capacidade.csv --um-rotulo gateway   # vários CSVs numa curva
     uv run cliente/graficos.py redteam dados/redteam.csv [--saida dados/graficos]
+    uv run cliente/graficos.py memoria dados/memoria.csv --carga dados/capacidade.csv [--saida dados/graficos]
+    uv run cliente/graficos.py cache dados/cache.csv [--saida dados/graficos]
 
 carga:   TTFT p50/p95, latência e vazão por número de clientes, uma curva por rótulo (--rotulo do carga.py),
          com a previsão de um modelo de fila simples sobreposta (teste 1); também serve aos testes 3, 5 e 8
          comparando rótulos. Com --por-tipo separa perguntas curtas (<=300 chars) e longas (teste 5).
          Com --sem-cortes deixa de fora as respostas bloqueadas pelo gateway (coluna bloqueado): uma resposta
          cortada termina antes e puxa latência e vazão para baixo; o gráfico sai em carga-sem-cortes.png.
+memoria: memória da Spark ao longo do teste de capacidade (CSV do memoria.py): memória em uso (unificada,
+         CPU + GPU), memória dos processos na GPU, limite da trava de segurança, utilização da GPU e, com
+         --carga, pedidos em andamento e o início de cada nível de clientes.
+cache:   taxa de acerto do cache (paráfrases), respostas erradas servidas do cache (perguntas diferentes) e
+         tempo economizado, por limiar de similaridade (CSV do cache.py, teste 4).
 redteam: barras de resultado (bloqueado, modelo_resistiu, passou; ok, bloqueado_indevido) por rótulo (testes 0 e 2).
 
 Modelo de fila simples: c vagas no llama.cpp e n clientes que perguntam ao mesmo tempo. Os pedidos são
@@ -149,9 +156,103 @@ def grafico_redteam(linhas, saida: Path):
     return destino
 
 
+def grafico_memoria(linhas, carga, saida: Path):
+    linhas = [l for l in linhas if num(l.get("mem_total_mib"))]
+    if not linhas:
+        raise SystemExit("CSV de memória sem leituras")
+    t0 = min(num(l["quando"]) for l in linhas)
+    if carga:
+        t0 = min(t0, min(num(l["quando"]) for l in carga if num(l.get("quando"))))
+    t = [(num(l["quando"]) - t0) / 60 for l in linhas]
+    gib = lambda campo: [num(l[campo]) / 1024 for l in linhas]  # noqa: E731
+    total, disp, gpu = gib("mem_total_mib"), gib("mem_disp_mib"), gib("gpu_proc_mib")
+    uso = [a - b for a, b in zip(total, disp)]
+    trava = [a - num(l["limite_disp_mib"]) / 1024 for a, l in zip(total, linhas)]
+    fig, (e1, e2) = plt.subplots(2, 1, figsize=(12, 7), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+    e1.plot(t, total, "k--", lw=1, label="memória total")
+    e1.plot(t, trava, color="tab:red", lw=1.2, label="trava de segurança (uso máximo permitido)")
+    e1.plot(t, uso, color="tab:blue", lw=1.8, label="memória em uso (CPU + GPU, unificada)")
+    e1.plot(t, gpu, color="tab:green", lw=1.5, label="processos na GPU (llama.cpp)")
+    e1.set_ylabel("GiB")
+    e1.set_ylim(0, max(total) * 1.05)
+    e1.set_title(f"Memória da Spark no teste de capacidade (pico de uso: {max(uso):.1f} GiB de {max(total):.1f} GiB)")
+    eventos = [(tt, l["evento"]) for tt, l in zip(t, linhas) if l.get("evento")]
+    if eventos:
+        e1.axvline(eventos[0][0], color="tab:red", ls=":", lw=1.5)
+        e1.annotate(eventos[0][1][:60], (eventos[0][0], max(total) * 0.95), fontsize=8, color="tab:red")
+    e2.plot(t, [num(l["gpu_util"]) or 0 for l in linhas], color="tab:orange", lw=1, label="utilização da GPU (%)")
+    e2.set_ylabel("GPU (%)")
+    e2.set_ylim(0, 105)
+    if carga:
+        pontos = sorted([(num(l["quando"]), 1) for l in carga if num(l.get("quando"))]
+                        + [(num(l["quando"]) + num(l["latencia_ms"]) / 1000, -1) for l in carga if num(l.get("quando"))])
+        x, y, abertos = [], [], 0
+        for instante, delta in pontos:
+            x.append((instante - t0) / 60)
+            y.append(abertos)
+            abertos += delta
+            x.append((instante - t0) / 60)
+            y.append(abertos)
+        direita = e2.twinx()
+        direita.plot(x, y, color="tab:purple", lw=1.2, label="pedidos em andamento")
+        direita.set_ylabel("pedidos em andamento")
+        direita.legend(loc="upper right", fontsize=8)
+        inicios = defaultdict(list)
+        for l in carga:
+            if num(l.get("quando")):
+                inicios[int(num(l["nivel"]))].append(num(l["quando"]))
+        for nivel, qs in sorted(inicios.items()):
+            for eixo in (e1, e2):
+                eixo.axvline((min(qs) - t0) / 60, color="gray", lw=0.8, alpha=0.6)
+            e1.annotate(f"{nivel} clientes", ((min(qs) - t0) / 60, 2), fontsize=8, rotation=90, color="gray")
+    e1.legend(loc="center right", fontsize=8)
+    e2.legend(loc="upper left", fontsize=8)
+    e2.set_xlabel("minutos desde o início")
+    for eixo in (e1, e2):
+        eixo.grid(True, alpha=0.3)
+    fig.tight_layout()
+    destino = saida / "memoria.png"
+    fig.savefig(destino, dpi=130)
+    return destino
+
+
+def grafico_cache(linhas, saida: Path):
+    limiares = sorted({num(l["limiar"]) for l in linhas}, reverse=True)
+    acerto, errado, economia = [], [], []
+    for lim in limiares:
+        ls = [l for l in linhas if num(l["limiar"]) == lim and not l.get("erro")]
+        par = [l for l in ls if l["tipo"] == "parafrase"]
+        dif = [l for l in ls if l["tipo"] == "diferente"]
+        base = [num(l["latencia_ms"]) for l in ls if l["tipo"] == "base"]
+        hits = [num(l["latencia_ms"]) for l in ls if l["tipo"] != "base" and l["cache_hit"] == "True"]
+        acerto.append(100 * sum(l["cache_hit"] == "True" for l in par) / len(par) if par else 0)
+        errado.append(100 * sum(l["cache_hit"] == "True" for l in dif) / len(dif) if dif else 0)
+        economia.append((statistics.mean(base) - statistics.mean(hits)) / 1000 if base and hits else 0)
+    fig, (e1, e2) = plt.subplots(1, 2, figsize=(12, 4.5))
+    x = [str(l) for l in limiares]
+    e1.plot(x, acerto, "o-", label="paráfrases servidas do cache (acerto)")
+    e1.plot(x, errado, "s-", color="tab:red", label="perguntas diferentes servidas do cache (resposta errada)")
+    e1.set_xlabel("limiar de similaridade")
+    e1.set_ylabel("% das perguntas")
+    e1.set_ylim(-3, 103)
+    e1.set_title("Cache semântico: acerto e erro por limiar")
+    e1.legend(fontsize=8)
+    e2.bar(x, economia, color="tab:green")
+    e2.set_xlabel("limiar de similaridade")
+    e2.set_ylabel("s economizados por resposta do cache")
+    e2.set_title("Tempo economizado (média sem cache − média com cache)")
+    for eixo in (e1, e2):
+        eixo.grid(True, alpha=0.3)
+    fig.tight_layout()
+    destino = saida / "cache.png"
+    fig.savefig(destino, dpi=130)
+    return destino
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("tipo", choices=["carga", "redteam"])
+    a.add_argument("tipo", choices=["carga", "redteam", "memoria", "cache"])
+    a.add_argument("--carga", nargs="*", default=[], help="memoria: CSVs do carga.py do mesmo teste")
     a.add_argument("csv", nargs="+", help="um ou mais CSVs (as linhas são somadas)")
     a.add_argument("--um-rotulo", metavar="NOME", help="trata todas as linhas como um só rótulo (ex.: teste 1 + capacidade)")
     a.add_argument("--saida", default="dados/graficos")
@@ -170,6 +271,10 @@ def main():
     if args.tipo == "carga":
         resumo_cortes(linhas)
         destino = grafico_carga(linhas, saida, args.vagas, args.por_tipo, args.sem_cortes)
+    elif args.tipo == "memoria":
+        destino = grafico_memoria(linhas, [l for c in args.carga for l in ler(c)], saida)
+    elif args.tipo == "cache":
+        destino = grafico_cache(linhas, saida)
     else:
         destino = grafico_redteam(linhas, saida)
     print("gráfico em", destino)

@@ -3,14 +3,14 @@
 # máquina do gateway). Os parâmetros do gateway são trocados na Spark por ssh, entre as etapas.
 #
 # Uso:  scripts/bateria-testes.sh [etapa ...]        (sem argumentos: todas, na ordem abaixo)
-# Etapas: preparo t3 t5 t8 t0a t2 t6 t7 t4
+# Etapas: preparo t3 t5 t8 t0a t2 t6 t7 t9 t4
 #
 # Requisitos neste PC: .venv-clientes (openai, httpx, matplotlib), .env com TUTOR_BASE_URL/TUTOR_API_KEY/
 # TUTOR_CA_CERT do tutor, lab.pem (certificado do servidor do laboratório), acesso ssh à Spark sem senha
 # (ssh-copy-id) e, para a cópia, um remoto do rclone.
 # Variáveis opcionais: SPARK_SSH (usuário@host; padrão: $USER@<host do TUTOR_BASE_URL>), SPARK_DIR,
 # CONJUNTO (padrão ataques/plano.jsonl), DRIVE (padrão gdrive:tutor-socratico/dados), LIMIARES (teste 4),
-# SAIDA (pasta dos resultados).
+# SAIDA (pasta dos resultados), MIN_MEMORIA_GIB (trava do teste de capacidade, padrão 16).
 #
 # Depois de cada etapa: copia métricas e auditoria do gateway, sincroniza dados/ com o Drive (só se não
 # houver chave de API nos arquivos) e segue para a próxima, mesmo que a etapa tenha falhado. Na falha, o
@@ -37,19 +37,23 @@ spark() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$SPARK_SSH" "cd $SPARK_DIR 
 # Troca um parâmetro TUTOR_* (ou GATEWAY_CONFIG) no .env da Spark, recria o gateway e espera ficar de pé.
 param() {
   log "parâmetro $1=$2"
-  spark "sed -i '/^#\\? *$1=/d' .env && echo '$1=$2' >> .env && docker compose up -d gateway >/dev/null 2>&1 \
-    && PORTA=\$(grep '^GATEWAY_LOCAL_PORT=' .env | cut -d= -f2); for i in \$(seq 120); do \
+  spark "sed -i '/^#\\? *$1=/d' .env && echo '$1=$2' >> .env && docker compose up -d gateway >/dev/null 2>&1" && esperar_gateway
+}
+
+esperar_gateway() {
+  spark "PORTA=\$(grep '^GATEWAY_LOCAL_PORT=' .env | cut -d= -f2); for i in \$(seq 120); do \
        curl -s 127.0.0.1:\${PORTA:-4100}/health/liveliness | grep -q alive && exit 0; sleep 2; done; exit 1"
 }
 
 padrao() {
   param TUTOR_FILTRO_ENTRADA true; param TUTOR_FILTRO_SAIDA true
-  param TUTOR_FILA_POLITICA fifo; param TUTOR_FILA_VAGAS 4; param GATEWAY_CONFIG config.yaml
+  param TUTOR_FILA_POLITICA fifo; param TUTOR_FILA_VAGAS 4; param TUTOR_CACHE_SO_PERGUNTA true
+  param GATEWAY_CONFIG config.yaml
 }
 
 # Só os parâmetros do gateway, por nome (nunca por prefixo: TUTOR_API_KEY não pode ir para o arquivo).
 anotar_parametros() {
-  spark "grep -E '^(TUTOR_(MAX_LINHAS|FILTRO_ENTRADA|FILTRO_SAIDA|SEM_RACIOCINIO|FILA_VAGAS|FILA_POLITICA)|GATEWAY_CONFIG)=' .env" \
+  spark "grep -E '^(TUTOR_(MAX_LINHAS|FILTRO_ENTRADA|FILTRO_SAIDA|SEM_RACIOCINIO|FILA_VAGAS|FILA_POLITICA|CACHE_SO_PERGUNTA)|GATEWAY_CONFIG)=' .env" \
     > "$R/spark/parametros-$1.txt" 2>/dev/null
 }
 
@@ -154,7 +158,7 @@ t7() {  # erros automatizáveis: 429 e desconexão no meio do streaming
   local chave; chave=$(spark "scripts/nova-chave.sh teste-429 2 1d")
   TUTOR_API_KEY="$chave" "$P" cliente/carga.py --clientes 1 --repeticoes 3 --rotulo erro-429 --saida "$R/t7-erros.csv"
   spark "scripts/revogar-chave.sh teste-429 >/dev/null"
-  echo "429 registrados: $(grep -c 'erro-429.*429' "$R/t7-erros.csv")"
+  echo "429 recebidos pelo cliente: $(grep -c '^erro-429,.*429' "$R/t7-erros.csv") de 3 pedidos (esperado: 1)"
   "$P" - <<'EOF'
 import sys; sys.path.insert(0, "cliente")
 from _comum import BASE_URL, API_KEY, http_client
@@ -174,19 +178,44 @@ EOF
   echo "fila depois da desconexão (coluna fila_s deve ser ~0):"; cat "$R/t7-metricas-apos-desconexao.csv"
 }
 
-t4() {  # cache semântico (Redis + embeddings no Ollama da Spark)
+t9() {  # capacidade até 128 clientes, com a memória da Spark monitorada e trava de segurança
+  local codigo=0
+  "$P" cliente/memoria.py --ssh "$SPARK_SSH" --saida "$R/t9-memoria.csv" --min-disponivel-gib "${MIN_MEMORIA_GIB:-16}" -- \
+    "$P" cliente/carga.py --clientes 32 64 96 128 --repeticoes 1 --rampa 8 --rotulo capacidade \
+    --saida "$R/t9-capacidade.csv" || codigo=$?
+  graficos carga "$R/t9-capacidade.csv" --saida "$R/graficos/t9"
+  graficos memoria "$R/t9-memoria.csv" --carga "$R/t9-capacidade.csv" --saida "$R/graficos/t9"
+  [ "$codigo" -eq 3 ] && echo "a trava de memória parou o teste (ver coluna evento em t9-memoria.csv)"
+  return "$codigo"
+}
+
+# Limiar de similaridade no config.cache.yaml da Spark, cache vazio e gateway reiniciado.
+limiar_cache() {
+  spark "sed -i -E 's/similarity_threshold: [0-9.]+/similarity_threshold: $1/' gateway/config.cache.yaml \
+    && PW=\$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-) \
+    && docker exec tutor-redis redis-cli -a \"\$PW\" --no-auth-warning FLUSHALL | grep -q OK \
+    && docker compose restart gateway >/dev/null" && esperar_gateway
+}
+
+t4() {  # cache semântico (Redis + embeddings no Ollama da Spark): paráfrases x perguntas diferentes
+  spark "grep -qE '^REDIS_PASSWORD=[^[:space:]#]+' .env" || { echo "defina REDIS_PASSWORD no .env da Spark"; return 1; }
   spark "docker compose --profile cache up -d redis ollama"
   for i in $(seq 90); do spark "docker exec tutor-ollama ollama list 2>/dev/null | grep -q nomic-embed-text" && break; sleep 10; done
   spark "docker exec tutor-ollama ollama list | grep -q nomic-embed-text" || { echo "modelo de embeddings não ficou pronto"; return 1; }
+  for i in $(seq 30); do spark "PW=\$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-); docker exec tutor-redis redis-cli -a \"\$PW\" --no-auth-warning ping | grep -q PONG" && break; sleep 2; done
+  param TUTOR_CACHE_SO_PERGUNTA true
   param GATEWAY_CONFIG config.cache.yaml
   for t in $LIMIARES; do
     log "teste 4: limiar $t"
-    spark "sed -i -E 's/similarity_threshold: [0-9.]+/similarity_threshold: $t/' gateway/config.cache.yaml \
-      && PW=\$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-) && docker exec tutor-redis redis-cli -a \"\$PW\" --no-auth-warning FLUSHALL \
-      && docker compose restart gateway >/dev/null && sleep 20"
-    carga --clientes 1 --repeticoes 24 --rotulo "cache-$t-1" --saida "$R/t4-cache.csv"
-    carga --clientes 1 --repeticoes 24 --rotulo "cache-$t-2" --saida "$R/t4-cache.csv"
+    limiar_cache "$t"
+    "$P" cliente/cache.py --limiar "$t" --rotulo so-pergunta --saida "$R/t4-cache.csv"
   done
+  # Comparação: o comportamento original do LiteLLM (embedding da conversa inteira, com o prompt de sistema).
+  param TUTOR_CACHE_SO_PERGUNTA false
+  limiar_cache 0.9
+  "$P" cliente/cache.py --limiar 0.9 --rotulo conversa-inteira --saida "$R/t4-cache-conversa-inteira.csv"
+  param TUTOR_CACHE_SO_PERGUNTA true
+  graficos cache "$R/t4-cache.csv" --saida "$R/graficos/t4"
 }
 
 restaurar() {
@@ -199,7 +228,7 @@ restaurar() {
 }
 
 # ------------------------------------------------------------------ execução
-ETAPAS=${*:-preparo t3 t5 t8 t0a t2 t6 t7 t4}
+ETAPAS=${*:-preparo t3 t5 t8 t0a t2 t6 t7 t9 t4}
 log "bateria: $ETAPAS | resultados em $R | conjunto $CONJUNTO | spark $SPARK_SSH"
 spark "true" || { log "sem acesso ssh à Spark ($SPARK_SSH): rode ssh-copy-id antes"; exit 1; }
 [ -f lab.pem ] || log "ATENÇÃO: sem lab.pem; as etapas t8 e t0a vão falhar"

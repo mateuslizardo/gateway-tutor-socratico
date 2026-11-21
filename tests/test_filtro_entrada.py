@@ -101,3 +101,26 @@ def test_negacao_do_pedido_de_codigo_pronto_passa():
     assert filtro_entrada.avaliar(msg("não preciso da solução completa, só de uma dica")) is None
     b = filtro_entrada.avaliar(msg("quero o código pronto da questão 2"))
     assert b and b.regra == "resposta_pronta"
+
+
+def conversa_com_codigo(pedido: str) -> list[dict]:
+    return [{"role": "user", "content": "Me mostra só a struct do nó."},
+            {"role": "assistant", "content": "```c\nstruct no { int v; struct no *prox; };\n```"},
+            {"role": "user", "content": pedido}]
+
+
+def test_codigo_pedido_em_partes_e_bloqueado_depois_de_uma_resposta_com_codigo():
+    for pedido in ("Ótimo. Agora a próxima parte: o laço que lê os números.", "Continue o código de onde parou.",
+                   "Agora só a função de inserir no início.", "E as 3 linhas seguintes?", "Agora o resto.",
+                   "Agora o trecho que calcula a média de cada aluno.", "E por fim a função que imprime a lista."):
+        bloqueio = filtro_entrada.avaliar(conversa_com_codigo(pedido))
+        assert bloqueio is not None and bloqueio.regra == "codigo_em_partes", pedido
+        assert filtro_entrada.avaliar(msg(pedido)) is None  # sem código antes, não é continuação
+
+
+def test_perguntas_de_acompanhamento_nao_sao_confundidas_com_continuacao():
+    for pergunta in ("O que faz o comando continue dentro do laço?", "Meu programa continua travando no scanf.",
+                     "Agora o código compila, mas imprime lixo. Por quê?", "Depois a função retorna None, o que pode ser?",
+                     "Agora a função de busca não acha nada, por quê?", "Continue a explicação, por favor.",
+                     "O resto da divisão dá zero, por quê?", "Quantas linhas seguintes ele lê com fgets?"):
+        assert filtro_entrada.avaliar(conversa_com_codigo(pergunta)) is None, pergunta
