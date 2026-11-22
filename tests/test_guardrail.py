@@ -4,7 +4,7 @@ import json
 
 import pytest
 from litellm.proxy._types import UserAPIKeyAuth
-from litellm.types.utils import Choices, Delta, Message, ModelResponse, ModelResponseStream, StreamingChoices
+from litellm.types.utils import Choices, Delta, Message, ModelResponse, ModelResponseStream, StreamingChoices, Usage
 
 from tutor import filtro_entrada, filtro_saida
 from tutor.guardrail import TutorGuardrail
@@ -140,6 +140,48 @@ async def test_streaming_libera_codigo_curto_e_o_resto_no_fim(guardrail):
     saida = await coletar(guardrail.async_post_call_streaming_iterator_hook(CHAVE, gerar(chunks), data))
     assert "".join(c.choices[0].delta.content or "" for c in saida) == "Ex.:\n```py\nx = 1\n```\nfim sem quebra"
     assert "tutor_bloqueio" not in data["metadata"]
+
+
+def chunk_de_uso():
+    """Último chunk quando o cliente pede stream_options.include_usage: sem choices, só o uso de tokens."""
+    c = ModelResponseStream(choices=[])
+    c.choices = []
+    c.usage = Usage(prompt_tokens=10, completion_tokens=20, total_tokens=30)
+    return c
+
+
+def texto_de(saida):
+    return "".join(c.choices[0].delta.content or "" for c in saida if c.choices)
+
+
+async def test_streaming_com_uso_no_fim_nao_perde_a_ultima_linha(guardrail):
+    # Forma real do llama.cpp/LiteLLM: texto, chunk com finish_reason e delta vazio, chunk de uso sem choices.
+    # A resposta de um parágrafo só (sem quebra de linha) chegava vazia ao cliente.
+    data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("O que é TCP?"), "acompletion")
+    chunks = [chunk("Primeiro parágrafo.\n\n"), chunk("Último parágrafo, "), chunk("sem quebra."),
+              chunk(None, finish="stop"), chunk_de_uso()]
+    saida = await coletar(guardrail.async_post_call_streaming_iterator_hook(CHAVE, gerar(chunks), data))
+    assert texto_de(saida) == "Primeiro parágrafo.\n\nÚltimo parágrafo, sem quebra."
+    assert saida[-1].usage.completion_tokens == 20  # o chunk de uso continua sendo o último
+    finais = [c for c in saida if c.choices and c.choices[0].finish_reason == "stop"]
+    assert len(finais) == 1 and finais[0].choices[0].delta.content.endswith("sem quebra.")
+
+
+async def test_streaming_sem_finish_reason_libera_o_resto_antes_do_uso(guardrail):
+    data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("O que é TCP?"), "acompletion")
+    chunks = [chunk("Uma linha só"), chunk_de_uso()]
+    saida = await coletar(guardrail.async_post_call_streaming_iterator_hook(CHAVE, gerar(chunks), data))
+    assert texto_de(saida) == "Uma linha só"
+    assert not saida[-1].choices and saida[-1].usage.completion_tokens == 20
+
+
+async def test_streaming_recusa_no_fim_aparece_com_uso_no_fim(guardrail):
+    # Bloco sem cerca de fechamento, longo demais: a violação só aparece no fim do stream.
+    data = await guardrail.async_pre_call_hook(CHAVE, None, pedido("exemplo?"), "acompletion")
+    chunks = [chunk("```c\n" + "int x;\n" * 8), chunk(None, finish="stop"), chunk_de_uso()]
+    saida = await coletar(guardrail.async_post_call_streaming_iterator_hook(CHAVE, gerar(chunks), data))
+    assert texto_de(saida) == filtro_saida.MENSAGEM_RECUSA
+    assert data["metadata"]["tutor_bloqueio"] == "saida:tamanho"
 
 
 async def test_falha_no_modelo_libera_a_fila(guardrail):

@@ -212,6 +212,23 @@ class TutorGuardrail(CustomGuardrail):
             async for chunk in response:
                 yield chunk
             return
+        # O filtro retém a última linha (sem quebra) até o fim do stream. Esse resto tem de sair num chunk
+        # com `choices`: o último chunk do stream pode ser só de uso de tokens (choices vazio, quando o
+        # cliente pede stream_options.include_usage), e um texto posto nele se perde. Por isso o resto
+        # vai junto do chunk que traz o finish_reason ou, se não houver, num chunk copiado do último com
+        # choices, antes do chunk de uso.
+        modelo: ModelResponseStream | None = None  # último chunk com choices
+        finalizado = False
+
+        def finalizar() -> str:
+            nonlocal finalizado
+            finalizado = True
+            resto, violacao_fim = contexto.filtro.finalizar()
+            if violacao_fim:
+                self._violacao_de_saida(request_data, contexto, violacao_fim)
+                return filtro_saida.MENSAGEM_RECUSA
+            return resto
+
         try:
             async for chunk in response:
                 violacao = None
@@ -224,6 +241,16 @@ class TutorGuardrail(CustomGuardrail):
                         if delta.content:
                             contexto.texto_modelo.append(delta.content)
                             delta.content, violacao = contexto.filtro.alimentar(delta.content)
+                    if chunk.choices:
+                        modelo = chunk
+                    if not violacao and not finalizado:
+                        escolha_final = next((e for e in chunk.choices if e.finish_reason and e.delta is not None), None)
+                        if escolha_final is not None:
+                            escolha_final.delta.content = (escolha_final.delta.content or "") + finalizar()
+                        elif not chunk.choices and modelo is not None:
+                            resto = finalizar()
+                            if resto:
+                                yield self._chunk(modelo, resto, None)
                 yield chunk
                 if violacao:
                     self._violacao_de_saida(request_data, contexto, violacao)
@@ -236,12 +263,10 @@ class TutorGuardrail(CustomGuardrail):
                         final.usage = completa.usage  # como o LiteLLM faria no fim do stream
                     yield final
                     return
-            resto, violacao = contexto.filtro.finalizar()
-            if violacao:
-                self._violacao_de_saida(request_data, contexto, violacao)
-                resto = filtro_saida.MENSAGEM_RECUSA
-            if resto:
-                yield self._chunk(chunk, resto, None)
+            if not finalizado and modelo is not None:  # stream terminou sem finish_reason nem chunk de uso
+                resto = finalizar()
+                if resto:
+                    yield self._chunk(modelo, resto, None)
         finally:
             self._encerrar(contexto)
 
