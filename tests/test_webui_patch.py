@@ -10,6 +10,7 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 OPENAI_PY = RAIZ / "references" / "open-webui" / "backend" / "open_webui" / "routers" / "openai.py"
+MAIN_PY = OPENAI_PY.parents[1] / "main.py"
 
 
 @pytest.mark.skipif(not OPENAI_PY.is_file(), reason="clone de referência do Open WebUI ausente")
@@ -19,6 +20,7 @@ def test_patch_aplica_uma_unica_vez(tmp_path):
     destino = tmp_path / "routers"
     destino.mkdir()
     shutil.copy(OPENAI_PY, destino / "openai.py")
+    shutil.copy(MAIN_PY, tmp_path / "main.py")
     aplicar_patch.main(str(tmp_path))
     texto = (destino / "openai.py").read_text()
     assert texto.count("preparar_payload(payload, user)") == 1
@@ -27,6 +29,9 @@ def test_patch_aplica_uma_unica_vez(tmp_path):
     assert "preparar_payload" in texto[inicio:fim]  # dentro da função certa
     aplicar_patch.main(str(tmp_path))  # idempotente
     assert (destino / "openai.py").read_text().count("preparar_payload(payload, user)") == 1
+    principal = (tmp_path / "main.py").read_text()
+    assert principal.count("'function_calling': 'legacy',") == 1 and "or 'native'" not in principal
+    compile(principal, "main.py", "exec")
 
 
 async def test_preparar_payload_remove_system_e_converte_imagem(monkeypatch):

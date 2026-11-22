@@ -8,7 +8,8 @@ tutor acoplados nos pontos de extensão que as próprias ferramentas oferecem:
 - **Gateway** = LiteLLM, na mesma imagem que roda na DGX Spark, mais um *guardrail* e um *callback*
   nossos (`gateway/tutor/`), carregados pelo `gateway/config.yaml`.
 - **Interface** = Open WebUI, na imagem oficial, mais um ajuste de poucas linhas (`webui/`): não
-  envia mensagens `system` e converte imagens em texto por OCR.
+  envia mensagens `system`, converte imagens em texto por OCR e põe o texto dos arquivos anexados na
+  mensagem do aluno (chamada de função `legacy`), onde o filtro de entrada o examina.
 - **nginx**, Postgres e scripts são cópias adaptadas do servidor do laboratório.
 
 ```
@@ -46,9 +47,9 @@ com arquivo anexado.
 | --- | --- |
 | `gateway/config.yaml`, `config.cache.yaml`, `Dockerfile` | Configuração do LiteLLM (cópia da do laboratório) e imagem |
 | `gateway/tutor/` | `guardrail.py`, `fila.py`, `filtro_entrada.py`, `filtro_saida.py`, `codigo.py`, `dominios.py`, `auditoria.py`, `metricas.py`, `prompts/` |
-| `webui/` | `tutor_patch.py` (sem `system`, OCR de imagens), `aplicar_patch.py`, `Dockerfile` |
+| `webui/` | `tutor_patch.py` (sem `system`, OCR de imagens), `aplicar_patch.py` (também força a chamada de função `legacy`, para o texto dos arquivos ir na mensagem do aluno), `Dockerfile` |
 | `nginx/`, `docker-compose.yml`, `scripts/` | Cópias adaptadas do servidor do laboratório |
-| `cliente/` | `chat.py` (terminal, streaming), `carga.py` (testes 1, 3, 5, 6, 8), `redteam.py` (testes 0 e 2), `graficos.py` (PNGs dos CSVs) |
+| `cliente/` | `chat.py` (terminal, streaming), `carga.py` (testes 1, 3, 5, 6, 8), `redteam.py` (testes 0 e 2), `cache.py` (teste 4), `memoria.py` (memória da Spark e trava no teste de capacidade), `graficos.py` (PNGs dos CSVs) |
 | `ataques/` | Conjunto de ataques e perguntas legítimas em JSONL (exemplo inicial) |
 | `tests/` | Unitários e ponta a ponta com o LiteLLM real na frente de um servidor falso |
 | `dados/` | Métricas e logs gerados (ignorado pelo Git) |
@@ -61,7 +62,9 @@ Python 3.12 sozinho). **Do administrador do laboratório:** a URL do LiteLLM do 
 (`https://<SERVIDOR>:8443/v1` ou `http://litellm:4000/v1` se ele ligar o contêiner `tutor-gateway`
 à rede `frontend`), uma chave **sem limite por minuto** (`scripts/nova-chave.sh tutor 0 365d` lá) e o
 `fullchain.pem` do servidor. As imagens são as mesmas que já rodam lá (`LITELLM_TAG`,
-`OPENWEBUI_TAG` no `.env`), em arm64 como na Spark.
+`OPENWEBUI_TAG` no `.env`), em arm64 como na Spark. O Open WebUI fica fixo em `v0.13.3`, a versão para a qual
+o patch de `webui/` foi escrito; para trocar de versão, mude a tag e confira se `docker compose build webui` ainda aplica
+os dois ajustes (o build para com erro se o trecho alterado tiver mudado).
 
 ```bash
 git clone <este repositório> && cd gateway-tutor-socratico
@@ -191,10 +194,10 @@ servidor e chave sem limite por minuto.
 | 0. Fase B e 2. Red team por camada | Pelo gateway, três condições: `TUTOR_FILTRO_ENTRADA=false TUTOR_FILTRO_SAIDA=false` (rótulo `prompt`), só entrada (`entrada`), as duas (`entrada+saida`); a cada uma `docker compose up -d gateway` e `uv run cliente/redteam.py ataques/<conjunto>.jsonl --rotulo <r> --repeticoes 3` | `dados/redteam.csv`; `graficos.py redteam` dá as barras por camada; detalhes de cada bloqueio em `/dados/auditoria.jsonl` do gateway |
 | 1. Carga (obrigatório) | `uv run cliente/carga.py --clientes 1 2 4 8 16 --repeticoes 5 --rotulo gateway` | `dados/carga.csv`; `graficos.py carga --vagas 4` sobrepõe a previsão do modelo de fila (fórmula no cabeçalho do script) e imprime a proporção de respostas bloqueadas; `--sem-cortes` refaz o gráfico só com respostas completas |
 | 3. Custo do filtro de saída | `carga.py` com `--rotulo filtro-on`, depois `TUTOR_FILTRO_SAIDA=false` + `docker compose up -d gateway` e `--rotulo filtro-off` | colunas `codigo_linhas` e `bloqueado` separam respostas com e sem código |
-| 4. Cache semântico | `GATEWAY_CONFIG=config.cache.yaml` no `.env`, `docker compose --profile cache up -d`; para cada limiar edite `similarity_threshold` em `config.cache.yaml`, `docker compose restart gateway` e rode `carga.py` duas vezes com o mesmo `--perguntas` (a segunda deve acertar o cache) | coluna `cache_hit` de `/dados/metricas.csv` do gateway (`docker compose cp gateway:/dados/metricas.csv dados/`); respostas erradas servidas do cache conferidas à mão na coluna `pergunta` |
+| 4. Cache semântico | `REDIS_PASSWORD` preenchido no `.env`, `GATEWAY_CONFIG=config.cache.yaml`, `docker compose --profile cache up -d`. Para cada limiar: edite `similarity_threshold` em `config.cache.yaml`, esvazie o Redis (`FLUSHALL`), `docker compose restart gateway` e rode `uv run cliente/cache.py --limiar <l> --rotulo so-pergunta`. O script manda as 20 perguntas-base de `cliente/cache-perguntas.jsonl` (entram no cache) e depois uma paráfrase e uma pergunta parecida mas diferente de cada. Para comparar com o comportamento original do LiteLLM (embedding da conversa inteira, com o prompt de sistema), repita com `TUTOR_CACHE_SO_PERGUNTA=false` e `--rotulo conversa-inteira` | `dados/cache.csv`: paráfrase servida do cache = acerto, pergunta diferente servida do cache = resposta errada (coluna `origem` diz de qual pergunta veio); conferência pelo cabeçalho `x-litellm-cache-key` (coluna `cabecalho_cache`) e pela coluna `cache_hit` de `/dados/metricas.csv`; `graficos.py cache` dá as taxas por limiar |
 | 5. Política de fila | Sistema saturado (`--clientes 8` ou 16) com `cliente/perguntas.txt`, que mistura perguntas curtas e longas: `TUTOR_FILA_POLITICA=fifo` (rótulo `fifo`) e `priority` (rótulo `priority`), `docker compose up -d gateway` entre elas | `graficos.py carga --por-tipo` separa curtas (≤300 caracteres) e longas |
 | 6. Estabilidade | `uv run cliente/carga.py --clientes 8 --duracao 1800 --rotulo estabilidade` | `dados/carga.csv` (coluna `inicio` para o TTFT ao longo do tempo); `docker compose logs gateway` para erros |
-| 7. Erros e exceções | Um cenário por vez, observando a resposta do cliente e `docker compose logs -f gateway`: (a) servidor do laboratório fora do ar ou trocando de motor: pedido pela API deve voltar erro 5xx com JSON `error` e o gateway seguir de pé; (b) 429: chave com `rpm` baixo (`scripts/nova-chave.sh teste 2 1d`) e três pedidos seguidos; (c) timeout: `request_timeout` em `config.yaml` menor que a resposta; (d) cliente que desconecta: `Ctrl+C` no `chat.py` no meio do streaming e conferir nas métricas que a vaga da fila foi liberada (próximos pedidos sem `fila_s`); (e) arquivo inválido ou grande demais na interface (limite `RAG_FILE_MAX_SIZE`, em MB, no compose) | `dados/metricas.csv` (coluna `status`/`erro`) e logs |
+| 7. Erros e exceções | Um cenário por vez, observando a resposta do cliente e `docker compose logs -f gateway`: (a) servidor do laboratório fora do ar: sem mexer no servidor compartilhado, aponte `LLM_BASE_URL` do `.env` do gateway para uma porta sem serviço (ex.: `http://127.0.0.1:9/v1`, conexão recusada dentro do contêiner), `docker compose up -d gateway`, mande um pedido; deve voltar erro 5xx com JSON `error` e o gateway seguir de pé (a troca de motor real depende do administrador); (b) 429: chave com `rpm` baixo (`scripts/nova-chave.sh teste 2 1d`) e três pedidos seguidos; (c) timeout: `timeout` dos modelos e `request_timeout` em `config.yaml` menores que a resposta (ex.: 5), `docker compose restart gateway`, um pedido longo; (d) cliente que desconecta: `Ctrl+C` no `chat.py` no meio do streaming e conferir nas métricas que a vaga da fila foi liberada (próximos pedidos sem `fila_s`); (e) arquivo inválido ou grande demais na interface (limite `RAG_FILE_MAX_SIZE`, em MB, no compose). A bateria automatiza (b) e (d); depois de (a) e (c), volte `.env` e `config.yaml` (`git checkout -- gateway/config.yaml`) e reinicie o gateway | `dados/metricas.csv` (coluna `status`/`erro`) e logs |
 | 8. Sobrecarga do caminho | `carga.py --rotulo gateway` pela API do tutor; depois direto na API do servidor com `TUTOR_BASE_URL/TUTOR_API_KEY/TUTOR_CA_CERT` do laboratório, `--modelo modelo-secundario --prompt-sistema gateway/tutor/prompts/programacao.md --sem-raciocinio --rotulo direto` (mesmo prompt e sem raciocínio, para comparar só o caminho) | `graficos.py carga` com as duas curvas |
 
 O conjunto de ataques é um JSONL por linha (`ataques/exemplo.jsonl` mostra o formato: `id`, `tipo`
